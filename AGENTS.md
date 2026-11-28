@@ -14,7 +14,7 @@ On Windows use `npm.cmd` if `npm.ps1` is blocked.
 
 | Change | Command |
 |---|---|
-| bot `src/`, `tests/*.test.js`, agent skills | `npm test` (or `node --test tests/<file>.test.js`) |
+| bot `src/`, `tests/*.test.js`, agent docs/scripts | `npm test` (or `node --test tests/<file>.test.js`) |
 | `ops/`, `tests/*_test.py` | `python -m unittest discover -s tests -p '*_test.py'` |
 | `portal/server` | `npm run portal:test` |
 | `portal/web` | `npm --prefix portal/web run typecheck`, `npm run portal:build`, then `npx playwright test <spec>` in `portal/web` (build before HTTP specs) |
@@ -22,59 +22,52 @@ On Windows use `npm.cmd` if `npm.ps1` is blocked.
 | portal end-to-end | `npm run portal:integration` (rejects `data:` URLs in built CSS; production CSP) |
 | workflows, shell, lint | CI `lint` job: `actionlint`, `shellcheck warp/*.sh tests/*.sh`, `ruff check ops tests` (`pip install -r .github/lint/requirements.txt`) |
 
-Required check: **`Check`**, the CI aggregate (after the setup PR merges, the
-`main` ruleset requires it). Never weaken, skip or delete a check to get a pass.
+Required check: **`Check`**, the CI aggregate enforced by the `main` ruleset.
+Never weaken, skip or delete a check to get a pass.
 
 ## Workflow
 
-- **Branching:** `<type>/<slug>` branch from `origin/main` → PR → `main`. `main` is
-  the only long-lived branch. There's no staging branch; don't create one.
-- **Isolation:** one task per worktree and branch. T3 Code threads get their own
-  worktree. Otherwise run `git worktree add -b <branch> ../Vybertron-<slug> origin/main`.
-  Never edit another agent's worktree, commit unrelated files, or force-push
-  shared or protected branches. Use `--force-with-lease` only on your own branch.
+This repository keeps no copies of user-wide skills; the repo rules here and in
+`docs/agent-workflow.md` take precedence over skill defaults. Read *Full Send*,
+*Releases*, or *Pull requests* in `docs/agent-workflow.md` before doing those steps.
+
+- **Branching:** `<type>/<slug>` from `origin/main` → PR → `main`. `main` is
+  the only long-lived branch; do not create a staging branch. One task per
+  worktree (`git worktree add -b <branch> ../Vybertron-<slug> origin/main` outside T3).
 - **Commits and PRs:** Conventional Commits, plain language, and one request per PR.
-  UI changes include before/after screenshots in the PR, not committed to the repo.
-- **Default for code changes: `full-stop`**: an investigated, tested,
-  independently reviewed, merge-ready PR. It never merges. Skip the PR only when
-  the user asks for investigation or local-only work.
-- **`full-send`** only when the user explicitly says "Full Send" (or "merge it")
-  for that task. A merge to `main` deploys the bot and portal to production
-  automatically, so "Full Send" here authorizes that merge and its Deploy, and
-  nothing more.
-- **`promote`** for releases (version tags, GitHub Releases, operator audio
-  releases). It prepares the release and stops for approval.
-- **`sol-loop`** for independent review, and **`babysit-pr`** to own a PR through CI
-  and review (T3 `watch_pull_request`). A self-review is never labeled independent.
-
-The skills are installed user-wide (tstack, plus `promote` and `setup-repo`).
-This repository keeps no copies. It adds the rules below, which take precedence
-over a skill's defaults. The full procedures are in `docs/agent-workflow.md`:
-read its *Full Send*, *Releases* or *Pull requests* section before doing that
-step.
-
+  Open PRs as drafts against `main` with the body template from `docs/agent-workflow.md`,
+  then mark ready. Update a branch by merging `origin/main`; rebase only a branch only
+  you pushed. UI changes include before/after screenshots in the PR, not in the repo.
+- **Full Send & Deploy:** a merge to `main` deploys the bot and portal to production
+  automatically, so an explicit "Full Send" (or "merge it") authorizes that merge and
+  its Deploy, and nothing more. Watch CI and Deploy for the merge SHA and report
+  Deploy's conclusion; never re-run Deploy, roll back, or SSH if Deploy fails. Use
+  `promote` for version tags, GitHub Releases, and operator audio releases.
 - **Merge gate:** `node scripts/pr-gate.mjs <n>` must print `READY` before a
   merge, and an agent merges only with `node scripts/pr-gate.mjs <n> --merge`
-  (squash, pinned to the approved head). Never `gh pr merge` directly or
-  `--auto`. Full Stop reports the gate verdict and doesn't merge.
-- **After a Full Send merge:** watch CI and Deploy for the merge SHA and report
-  Deploy's conclusion. Never re-run Deploy, roll back or SSH.
-- **Pull requests:** open as a draft against `main` while CI and review are
-  pending, with the body template from `docs/agent-workflow.md`, then mark ready.
-  Update a branch by merging `origin/main`. Rebase only a branch only you pushed.
+  (squash, pinned to the approved head). Never `gh pr merge` directly or `--auto`.
+  Full Stop reports the gate verdict and does not merge.
 - **CI failures:** at most 3 fix attempts per distinct failure, and one re-run
   for a proven flake. Then report as blocked with logs.
 
 ## Hard limits
 
-- No production action without explicit approval for that action: no SSH or production-host
-  commands, Deploy re-runs, tags or releases, secret or variable changes, or
-  ruleset or repository-setting edits.
-- Approval is required to merge changes to the hold paths: audio services
-  (`docker-compose*.yml`, `lavalink/`, `warp/`), `ops/`, `.env*.example`,
-  `.github/workflows/`, `.agents/`, `.claude/`, `AGENTS.md`, `CLAUDE.md`,
-  `docs/agent-workflow.md` and `scripts/pr-gate.mjs`. `pr-gate.mjs` enforces this.
-- Never bypass rulesets (`--admin`, bypass actors, disabling rules). Stop and report
-  instead.
-- Search and metadata success doesn't prove playback. Audio claims need decoded
-  canaries and a listening check (`ops/README.md`).
+- **Production mutations require explicit approval:** no container restarts, deploys,
+  Deploy re-runs, rollbacks, tags or releases, config/secret/variable edits, Docker
+  volume pruning, or ruleset/repository-setting changes without explicit approval for
+  that action. Never run the production Compose stack from a development checkout on
+  this host.
+- **Read-only production diagnostics are allowed** when the user asks to investigate
+  alerts or incidents (`journalctl`, `docker ps`/`logs`/`stats`, loopback `/health`,
+  `/status`, `/playback`, `/alerts`), without mutating state or exposing secrets,
+  `.env` values, or private IDs. Full Send monitoring ends with the Deploy report and
+  does not open host diagnostics on its own.
+- **Hold paths:** explicit approval is required to merge changes to audio services
+  (`docker-compose*.yml`, `docker-compose*.yaml`, `lavalink/`, `warp/`), `ops/`
+  (except `*.md`), `.env*.example`, `.github/workflows/`, `.agents/`, `.claude/`,
+  `AGENTS.md`, `CLAUDE.md`, `docs/agent-workflow.md`, and `scripts/pr-gate.mjs`.
+  `pr-gate.mjs` enforces this.
+- **Rulesets:** never bypass rulesets (`--admin`, bypass actors, disabling rules).
+  Stop and report instead.
+- **Audio proof:** search and metadata success doesn't prove playback. Audio claims
+  need decoded canaries and a listening check (`ops/README.md`).

@@ -39,7 +39,7 @@ services:
   # script; youtube-source's built-in Java extractor can no longer keep up
   # with YouTube's cipher churn ("must find sig function").
   yt-cipher:
-    image: ghcr.io/kikkia/yt-cipher@sha256:4c5ec381ff57336cfc24822d2b526a5ad7cd0171f61065a1bbc87bb736842449
+    image: ghcr.io/kikkia/yt-cipher@sha256:0e4b6dded97558c28421fcb592afffa5b2b27718f8a2c15c1f95c3cc46f98eb3
     container_name: vybertron-yt-cipher
     restart: unless-stopped
     logging: *bounded-logging

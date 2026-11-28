@@ -345,6 +345,67 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.coordinator.state['status'], 'source')
         self.assertEqual(len(self.attention()), 1)
 
+    def test_transient_status_flips_during_an_incident_do_not_repeat_alerts(self):
+        self.backend.settings['auto_update'] = False
+        self.backend.results[OLD] = result(False)
+        self.cycle()
+        self.cycle()
+        self.assertEqual(len(self.attention()), 1)
+        self.assertEqual(self.coordinator.state['incident_notified'], 'source')
+
+        # Single- or two-run canary_degraded blips and single-run cipher/live_audio blips
+        # during an ongoing source outage must not flip incident_notified or re-alert.
+        self.backend.results[OLD] = partial()
+        self.cycle()
+        self.cycle()
+        self.assertEqual(self.coordinator.state['status'], 'canary_degraded')
+        self.assertEqual(self.coordinator.state['incident_notified'], 'source')
+        self.assertEqual(len(self.attention()), 1)
+
+        self.backend.results[OLD] = result(False)
+        self.cycle()
+        self.assertEqual(self.coordinator.state['status'], 'source')
+        self.assertEqual(len(self.attention()), 1)
+
+        self.backend.kind = 'cipher'
+        self.cycle()
+        self.assertEqual(self.coordinator.state['status'], 'cipher')
+        self.assertEqual(self.coordinator.state['incident_notified'], 'source')
+        self.assertEqual(len(self.attention()), 1)
+
+        # A persistent new status still alerts once it meets its own consecutive-run threshold.
+        self.backend.fix_recovery = False
+        self.backend.idle = False
+        self.cycle()
+        self.assertEqual(self.coordinator.state['status'], 'cipher')
+        self.assertEqual(self.coordinator.state['incident_notified'], 'cipher')
+        self.assertEqual(len(self.attention()), 2)
+
+        # Returning to source now takes two consecutive source runs before alerting again.
+        # Clear delivered alerts first so outbox deduplication does not mask a repeat message.
+        self.coordinator.state['outbox'].clear()
+        self.backend.kind = 'ready'
+        self.cycle()
+        self.assertEqual(self.coordinator.state['status'], 'source')
+        self.assertEqual(self.coordinator.state['incident_notified'], 'cipher')
+        self.assertEqual(len(self.attention()), 0)
+        self.cycle()
+        self.assertEqual(self.coordinator.state['incident_notified'], 'source')
+        self.assertEqual(len(self.attention()), 1)
+
+    def test_alternating_initial_outage_still_alerts_once_threshold_is_reached(self):
+        self.backend.settings['auto_update'] = False
+        self.backend.results[OLD] = result(False)
+        self.cycle()
+        self.assertEqual(len(self.attention()), 0)
+        self.backend.results[OLD] = partial()
+        self.cycle()
+        self.assertEqual(len(self.attention()), 0)
+        self.backend.results[OLD] = result(False)
+        self.cycle()
+        self.assertEqual(self.coordinator.state['incident_notified'], 'source')
+        self.assertEqual(len(self.attention()), 1)
+
     def test_unresponsive_cipher_is_restarted_when_idle(self):
         self.backend.kind, self.backend.fix_recovery = 'cipher', True
         self.cycle()

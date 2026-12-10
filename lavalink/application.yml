@@ -5,11 +5,11 @@ server:
 lavalink:
   plugins:
     # Tested production snapshot, promoted from the automatic recovery override.
-    # No release contains it yet (5 commits after 1.18.2). Jar checksums are in
+    # No release contains it yet (7 commits after 1.18.2, including per-client
+    # OAuth config under oauth.tv / oauth.vr). Jar checksums are in
     # plugins.sha256; recovery keeps loaded jars in plugins/ so recreating
     # Lavalink doesn't depend on the snapshot staying published.
-    # Two complete tracks decoded through FINISHED on Lavalink 4.2.2 (2026-10-04).
-    - dependency: "dev.lavalink.youtube:youtube-plugin:2be8e542d3f6f178e048dca565892684c2e40177"
+    - dependency: "dev.lavalink.youtube:youtube-plugin:7e11ffa8e378047f92cf6f61306be769d3bddb80"
       repository: "https://maven.lavalink.dev/snapshots"
       snapshot: true
     # Release build of the previously pinned snapshot 20d6b0b (the 4.8.3 tag
@@ -45,8 +45,8 @@ plugins:
     allowDirectVideoIds: true
     allowDirectPlaylistIds: true
     clients:
-      # TV is the only OAuth-capable client in youtube-source 1.18.x; it handles
-      # authenticated playback while the others provide search/metadata.
+      # TV uses the configured OAuth refresh token for authenticated playback;
+      # the other clients provide search/metadata and unauthenticated fallback.
       - TV
       - MUSIC
       - ANDROID_VR
@@ -54,9 +54,13 @@ plugins:
       - WEBEMBEDDED
     # OAuth handles authenticated playback while the Compose WARP sidecar keeps
     # YouTube media requests off the blocked VPS egress address.
+    # youtube-source >= 7e11ffa8e378 splits OAuth credentials per client (tv/vr);
+    # skipInitialization prevents an endless device-code poller if unset.
     oauth:
       enabled: true
-      refreshToken: "${YOUTUBE_REFRESH_TOKEN}"
+      tv:
+        refreshToken: "${YOUTUBE_REFRESH_TOKEN}"
+        skipInitialization: true
     # yt-cipher shares Lavalink's WARP network namespace and is reachable only
     # over loopback, so no public port or sidecar authentication is needed.
     remoteCipher:

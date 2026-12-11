@@ -1,5 +1,5 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
-import { requireUserVoice, recheckEnqueueRequest, hasDJAccess } from '../utils/guards.js';
+import { canViewSession, requireUserVoice, recheckEnqueueRequest, hasDJAccess } from '../utils/guards.js';
 import { autocompleteTracks } from '../utils/autocomplete.js';
 import { textPayload } from '../utils/messages.js';
 import { withControllerLink } from '../utils/player-controller.js';
@@ -34,13 +34,13 @@ export function sessionHasMusic(player) {
 export async function playQuery(interaction, query, { roomMix = false, automaticSeed = false, seedAvailable } = {}) {
   const channel = await requireUserVoice(interaction, { checkBotAccess: true });
   if (!channel) return;
-  if (roomMix && !hasDJAccess(interaction)) return interaction.reply(textPayload('Starting autoplay needs the DJ role. Use /play to request a song.'));
   query ??= interaction.options.getString('query');
   const invalid = validatePlaybackQuery(query);
   if (invalid) return interaction.reply({ ...textPayload(invalid), flags: MessageFlags.Ephemeral });
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
+  if (roomMix && !hasDJAccess(interaction)) return interaction.editReply(textPayload('Starting autoplay needs the DJ role. Use /play to request a song.'));
   const { player, created } = getOrCreatePlayer(interaction, channel);
   let added = false;
   try {
@@ -70,6 +70,7 @@ export async function playQuery(interaction, query, { roomMix = false, automatic
     const fairQueue = interaction.client.library?.settings(interaction.guildId).fairQueue;
     interaction.portalMutationStarted?.();
     let acknowledgement;
+    let previous;
 
     if (result.loadType === 'playlist') {
       await enqueueTracks(interaction.client, player, result.tracks); added = true;
@@ -83,11 +84,10 @@ export async function playQuery(interaction, query, { roomMix = false, automatic
       await enqueueTracks(interaction.client, player, track); added = true;
       const title = safeText(track.info.title, { maxLength: 140 });
       const position = player.queue.tracks.lastIndexOf(track) + 1;
-      const previous = position > 1 ? player.queue.tracks[position - 2] : player.queue.current;
-      const after = previous?.info?.title ? ` Plays after **${safeText(previous.info.title, { maxLength: 140 })}**.` : '';
+      previous = position > 1 ? player.queue.tracks[position - 2] : player.queue.current;
       acknowledgement = starting && previousQueueSize === 0
         ? `Starting **${title}**.`
-        : `Added **${title}** at queue position ${position}.${starting ? ' Starting your queue.' : after}`;
+        : `Added **${title}** at queue position ${position}.${starting ? ' Starting your queue.' : ''}`;
     }
 
     if (!await recheckEnqueueRequest(interaction, player, channel)) return;
@@ -101,6 +101,9 @@ export async function playQuery(interaction, query, { roomMix = false, automatic
       acknowledgement += ' Autoplay will keep the mix going after your requests.';
     }
     await directControlPresentation(interaction, player);
+    if (!starting && previous?.info?.title && canViewSession(interaction, player)) {
+      acknowledgement += ` Plays after **${safeText(previous.info.title, { maxLength: 140 })}**.`;
+    }
     if (result.spotifyImport?.notice) acknowledgement += `\n${result.spotifyImport.notice}`;
     return interaction.editReply(textPayload(
       withControllerLink(acknowledgement, interaction, player)

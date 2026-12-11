@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MessageFlags } from 'discord.js';
+import { playQuery } from '../src/commands/play.js';
 import { loadCommands } from '../src/commands/index.js';
 import { radioState } from '../src/utils/radio.js';
 import { trackReference } from '../src/utils/library.js';
@@ -28,7 +29,7 @@ async function discord(t, options = {}) {
       deferReply(payload) { this.deferred = true; this.ephemeral = payload.flags === MessageFlags.Ephemeral; },
       reply(payload) { assert.ok(!this.deferred); this.replied = true; result = payload; },
       editReply(payload) { assert.ok(this.deferred); result = payload; },
-      followUp(payload) { result = payload; },
+      followUp(payload) { this.followedUp = true; result = payload; },
       showModal(modal) { assert.ok(!this.deferred); result = modal.toJSON(); },
     };
     await dispatch(interaction);
@@ -121,4 +122,31 @@ test('a full voice channel accepts requests when the bot already occupies a slot
   assert.match((await f.use('player:v1:add')).result.content, /Speak permission/);
   f.player.connected = false;
   assert.match((await f.use('player:v1:add')).result.content, /can’t join/);
+});
+
+test('/play confirms the position without revealing a hidden queue title', async t => {
+  const f = await discord(t, { idle: false });
+  f.channels.get('400').hidden.add('200');
+  f.player.queue.tracks.at(-1).info.title = 'Private queued title';
+  let reply;
+  await playQuery({
+    client: f.client, guild: f.guild, guildId: '100', channelId: '401',
+    member: f.members.get('200'), user: f.users.get('200'), commandName: 'play',
+    deferReply() { this.deferred = true; },
+    editReply(payload) { reply = payload; },
+  }, 'https://www.youtube.com/watch?v=openingsong');
+  assert.match(reply.content, /openingsong.*queue position 3/);
+  assert.doesNotMatch(reply.content, /Private queued title|Plays after/);
+});
+
+test('losing DJ access replaces the private mix picker with the rejection', async t => {
+  const f = await discord(t, { search: () => ({ loadType: 'search', tracks: [track('firstresult')] }) });
+  const { result: modal } = await f.startMix();
+  const { result: choices } = await f.use(modal.custom_id, { kind: 'modal', query: 'find a recording' });
+  const menu = choices.components[0].toJSON().components[0];
+  await f.library.updateGuild('100', guild => { guild.settings.djRoleId = '500'; });
+  const { result, interaction } = await f.use(menu.custom_id, { kind: 'select', value: menu.options[0].value });
+  assert.match(result.content, /DJ role/);
+  assert.ok(!interaction.followedUp);
+  assert.equal(f.manager.getPlayer('100'), undefined);
 });

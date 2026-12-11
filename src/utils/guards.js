@@ -31,7 +31,7 @@ async function reject(interaction, message) {
   if (interaction.portalReject) return interaction.portalReject(message);
   const payload = ephemeralText(message);
   try {
-    if (interaction.deferred && !interaction.isMessageComponent?.()) {
+    if (interaction.deferred && (!interaction.isMessageComponent?.() || interaction.customId?.startsWith('music:v1:pick:'))) {
       const { flags, ...edit } = payload;
       await interaction.editReply(edit);
     } else if (interaction.deferred || interaction.replied) await interaction.followUp(payload);
@@ -100,14 +100,17 @@ export async function requireLibrarySource(interaction, { queued = false } = {})
   return player;
 }
 
-export async function requireSessionVisibility(interaction, source) {
+export function canViewSession(interaction, source) {
   if (!source) return true;
   const channels = interaction.guild?.channels?.cache;
-  const visible = [source.voiceChannelId, source.textChannelId].every(id => {
+  return [source.voiceChannelId, source.textChannelId].every(id => {
     const channel = channels?.get(id);
     return channel?.guildId === interaction.guildId && channel.permissionsFor?.(interaction.member)?.has(PermissionFlagsBits.ViewChannel);
   });
-  if (!visible) { await reject(interaction, 'The listening channel is not visible to you.'); return false; }
+}
+
+export async function requireSessionVisibility(interaction, source) {
+  if (!canViewSession(interaction, source)) { await reject(interaction, 'The listening channel is not visible to you.'); return false; }
   return true;
 }
 

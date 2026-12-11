@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MessageFlags } from 'discord.js';
+import { ChannelType, MessageFlags } from 'discord.js';
 import { playQuery } from '../src/commands/play.js';
 import { loadCommands } from '../src/commands/index.js';
 import { radioState } from '../src/utils/radio.js';
-import { trackReference } from '../src/utils/library.js';
+import { LIBRARY_LIMITS, trackReference } from '../src/utils/library.js';
 import { portalFixture } from './portal-fixtures.js';
 import { track } from './fixtures.js';
 
@@ -124,9 +124,10 @@ test('a full voice channel accepts requests when the bot already occupies a slot
   assert.match((await f.use('player:v1:add')).result.content, /can’t join/);
 });
 
-test('/play confirms the position without revealing a hidden queue title', async t => {
+for (const source of ['hidden channel', 'private thread']) test(`/play confirms the position without revealing a title from a ${source}`, async t => {
   const f = await discord(t, { idle: false });
-  f.channels.get('400').hidden.add('200');
+  if (source === 'private thread') f.channels.get('400').type = ChannelType.PrivateThread;
+  else f.channels.get('400').hidden.add('200');
   f.player.queue.tracks.at(-1).info.title = 'Private queued title';
   let reply;
   await playQuery({
@@ -149,4 +150,16 @@ test('losing DJ access replaces the private mix picker with the rejection', asyn
   assert.match(result.content, /DJ role/);
   assert.ok(!interaction.followedUp);
   assert.equal(f.manager.getPlayer('100'), undefined);
+});
+
+test('a full queue replaces the private picker status with an error', async t => {
+  const f = await discord(t, { idle: false, search: () => ({ loadType: 'search', tracks: [track('firstresult')] }) });
+  const { result: modal } = await f.use('player:v1:add');
+  const { result: choices } = await f.use(modal.custom_id, { kind: 'modal', query: 'find a recording' });
+  const menu = choices.components[0].toJSON().components[0];
+  f.player.queue.tracks.length = LIBRARY_LIMITS.queue;
+  const { result, interaction } = await f.use(menu.custom_id, { kind: 'select', value: menu.options[0].value });
+  assert.ok(!interaction.followedUp);
+  assert.deepEqual(result.components, []);
+  assert.match(JSON.stringify(result), /queue holds at most/i);
 });

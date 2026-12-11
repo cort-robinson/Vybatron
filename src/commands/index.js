@@ -70,7 +70,10 @@ async function reportInteractionError(interaction, error, context) {
 
   const payload = errorPayload(friendlyInteractionError(error, context), referenceId);
   try {
-    if (interaction.isMessageComponent() && (interaction.deferred || interaction.replied)) {
+    if (interaction.deferred && interaction.customId?.startsWith('music:v1:pick:')) {
+      const { flags, ...editPayload } = payload;
+      await interaction.editReply({ ...editPayload, components: [] });
+    } else if (interaction.isMessageComponent() && (interaction.deferred || interaction.replied)) {
       await interaction.followUp(payload);
     } else if (interaction.deferred) {
       const { flags, ...editPayload } = payload;

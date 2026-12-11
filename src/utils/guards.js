@@ -1,5 +1,5 @@
 import { ephemeralText, playerActionId } from './messages.js';
-import { PermissionFlagsBits } from 'discord.js';
+import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import { controllerSessionStatus } from './player-controller.js';
 import { SESSION_STATUS } from './session-status.js';
 
@@ -105,6 +105,8 @@ export function canViewSession(interaction, source) {
   const channels = interaction.guild?.channels?.cache;
   return [source.voiceChannelId, source.textChannelId].every(id => {
     const channel = channels?.get(id);
+    // Thread permissions come from the parent. Only the originating thread proves access.
+    if (channel?.type === ChannelType.PrivateThread && interaction.channelId !== id) return false;
     return channel?.guildId === interaction.guildId && channel.permissionsFor?.(interaction.member)?.has(PermissionFlagsBits.ViewChannel);
   });
 }

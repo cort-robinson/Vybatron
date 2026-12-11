@@ -783,15 +783,22 @@ class Coordinator:
 
     def finish(self, kind, now, detail=''):
         healthy = kind == 'healthy'
+        previous = self.state.get('status')
         failures = 0 if healthy else self.state.get('failures', 0) + 1
-        self.state.update(status=kind, checked_at=now, failures=failures, detail=detail, version=self.backend.current())
+        previous_kind = self.state.get('kind_failures')
+        if type(previous_kind) is not int or previous_kind < 0:
+            previous_kind = self.state.get('failures', 0)
+        kind_failures = 0 if healthy else (previous_kind + 1 if previous == kind else 1)
+        self.state.update(status=kind, checked_at=now, failures=failures, kind_failures=kind_failures,
+                          detail=detail, version=self.backend.current())
         if healthy and self.state.pop('incident_notified', False):
             self.state['started'] = True
             self.event('Vybatron has recovered. Discord connectivity, search, and audio checks are healthy again.')
         elif healthy and not self.state.get('started'):
             self.state['started'] = True
             self.event('Vybatron monitoring is enabled. Connectivity and search are checked about every five minutes, and decoded audio every five minutes while music plays (about every 30 minutes when idle and unchanged). Official YouTube plugin updates are checked every six hours and after persistent playback failures; updates must pass full playback tests and wait for an empty player/queue. Failed updates are rolled back. Routine successful checks stay quiet.')
-        elif (not healthy and failures >= (DEGRADED_ALERT_RUNS if kind in ['canary_degraded', 'search'] else 2)
+        elif (not healthy
+              and (kind_failures if self.state.get('incident_notified') else failures) >= (DEGRADED_ALERT_RUNS if kind in ['canary_degraded', 'search'] else 2)
               and self.state.get('incident_notified') != kind):
             self.state['incident_notified'] = kind
             self.event(f'Vybatron needs attention: {detail or kind}. Automatic recovery is limited to avoid repeated interruptions. Current YouTube plugin: {self.backend.current()}.')

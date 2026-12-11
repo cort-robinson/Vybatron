@@ -1,5 +1,5 @@
-import { ephemeralText } from './messages.js';
-import { PermissionFlagsBits } from 'discord.js';
+import { ephemeralText, playerActionId } from './messages.js';
+import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import { controllerSessionStatus } from './player-controller.js';
 import { SESSION_STATUS } from './session-status.js';
 
@@ -10,7 +10,7 @@ const RECOVERY_COMMANDS = new Set(['skip', 'skipto', 'back', 'stop', 'clear', 'v
 const RECOVERY_COMPONENTS = [/^player:v1:(skip|stop|stop-confirm)$/, /^queue:v[12]:jump:/, /^history:v2:replay:/];
 
 export function allowedWhileRecovering(interaction) {
-  const id = interaction.customId || '';
+  const id = playerActionId(interaction) || '';
   return RECOVERY_COMMANDS.has(interaction.commandName) || RECOVERY_COMPONENTS.some(pattern => pattern.test(id));
 }
 
@@ -31,7 +31,7 @@ async function reject(interaction, message) {
   if (interaction.portalReject) return interaction.portalReject(message);
   const payload = ephemeralText(message);
   try {
-    if (interaction.deferred && !interaction.isMessageComponent?.()) {
+    if (interaction.deferred && (!interaction.isMessageComponent?.() || interaction.customId?.startsWith('music:v1:pick:'))) {
       const { flags, ...edit } = payload;
       await interaction.editReply(edit);
     } else if (interaction.deferred || interaction.replied) await interaction.followUp(payload);
@@ -100,14 +100,19 @@ export async function requireLibrarySource(interaction, { queued = false } = {})
   return player;
 }
 
-export async function requireSessionVisibility(interaction, source) {
+export function canViewSession(interaction, source) {
   if (!source) return true;
   const channels = interaction.guild?.channels?.cache;
-  const visible = [source.voiceChannelId, source.textChannelId].every(id => {
+  return [source.voiceChannelId, source.textChannelId].every(id => {
     const channel = channels?.get(id);
+    // Thread permissions come from the parent. Only the originating thread proves access.
+    if (channel?.type === ChannelType.PrivateThread && interaction.channelId !== id) return false;
     return channel?.guildId === interaction.guildId && channel.permissionsFor?.(interaction.member)?.has(PermissionFlagsBits.ViewChannel);
   });
-  if (!visible) { await reject(interaction, 'The listening channel is not visible to you.'); return false; }
+}
+
+export async function requireSessionVisibility(interaction, source) {
+  if (!canViewSession(interaction, source)) { await reject(interaction, 'The listening channel is not visible to you.'); return false; }
   return true;
 }
 

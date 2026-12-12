@@ -16,7 +16,7 @@ function track(id = 'recent') {
 
 function fixture() {
   const player = {
-    guildId: 'history-guild', voiceChannelId: 'voice', playing: true, paused: false,
+    guildId: 'history-guild', voiceChannelId: 'voice', textChannelId: 'text', playing: true, paused: false,
     queue: new Queue('history-guild', { current: track('current'), previous: [track('recent'), track('older')], tracks: [track('upcoming')] }, new QueueSaver()),
     playCalls: 0,
     async play() { this.playCalls += 1; this.queue.current = this.queue.tracks.shift(); this.playing = true; },
@@ -88,7 +88,8 @@ test('/replay rechecks history after deferring and enforces voice authorization'
   const player = fixture();
   const calls = [];
   const interaction = {
-    guildId: 'guild', user: { id: 'listener' }, options: { getInteger: () => 1 },
+    guildId: player.guildId, user: { id: 'listener' }, options: { getInteger: () => 1 },
+    guild: { channels: { cache: new Map(['voice', 'text'].map(id => [id, { guildId: player.guildId, permissionsFor: () => ({ has: () => true }) }])) } },
     member: { voice: { channel: { id: 'voice' } } },
     client: { lavalink: { getPlayer: () => player } },
     async reply(payload) { calls.push(['reply', payload]); },
@@ -100,6 +101,11 @@ test('/replay rechecks history after deferring and enforces voice authorization'
   assert.equal(player.queue.tracks.length, before);
   assert.deepEqual(calls.map(([name]) => name), ['deferReply', 'editReply']);
   assert.match(calls[1][1].content, /History changed/);
+  calls.length = 0;
+  interaction.guild.channels.cache.delete('text');
+  await replayCommand(interaction);
+  assert.match(calls[0][1].content, /not visible/);
+  assert.deepEqual(calls.map(([name]) => name), ['reply']);
   interaction.member.voice.channel.id = 'other';
   calls.length = 0;
   await replayCommand(interaction);

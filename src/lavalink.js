@@ -322,7 +322,7 @@ export function initLavalink(client) {
     }).catch(() => {});
     // Prepare autoplay picks near the end of the human queue. Bounded, and a
     // failed lookup can never affect the track that just started.
-    void refreshSuggestions(player, client).then(added => { if (added && player.queue.current === track) requestControllerRefresh(client, player); }).catch(() => console.error('[Lavalink] autoplay lookup failed.'));
+    void refreshSuggestions(player, client).catch(() => console.error('[Lavalink] autoplay lookup failed.'));
   });
   lavalink.on('playerUpdate', (_previous, player) => {
     if (lavalink.playbackWatchdog.observe(player)) recordPlaybackProgress(client, player);

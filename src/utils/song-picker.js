@@ -1,5 +1,6 @@
 import { ActionRowBuilder, MessageFlags, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } from 'discord.js';
-import { playQuery, sessionHasMusic } from '../commands/play.js';
+import { sessionHasMusic } from './session-status.js';
+import { playQuery } from '../commands/play.js';
 import { getTrackChoices, resolveAutocompleteTrack } from './autocomplete.js';
 import { hasDJAccess, requireUserVoice } from './guards.js';
 import { historySessionKey } from './history.js';
@@ -28,16 +29,32 @@ function songModal(mode, binding) {
 
 function roomFavorites(interaction, channel) {
   const stats = interaction.client.stats;
-  if (!stats?.available) return [];
+  const states = interaction.guild.voiceStates?.cache;
+  if (!stats?.available || !states) return [];
   // channel.members silently omits voice states whose member is missing from cache.
   const members = [];
-  for (const state of interaction.guild.voiceStates.cache.values()) {
+  for (const state of states.values()) {
     if (state.channelId !== channel.id) continue;
-    if (!state.member) return [];
-    if (!state.member.user.bot) members.push(state.member);
+    if (!state.member?.user) return [];
+    if (!state.member.user.bot) members.push(state.member.id === interaction.user.id ? interaction.member : state.member);
   }
+  if (!members.some(member => member.id === interaction.user.id)) return [];
   const visibleChannelIds = sharedChannelIds(stats, interaction.guild, members);
-  return stats.serverFavorites(interaction.guildId, { visibleChannelIds }).onRepeat;
+  return visibleChannelIds.length ? stats.serverFavorites(interaction.guildId, { visibleChannelIds }).onRepeat : [];
+}
+
+export function chooseRoomSeed(interaction, channel) {
+  const favorites = roomFavorites(interaction, channel);
+  return favorites.length ? favorites[Math.floor(Math.random() * Math.min(5, favorites.length))].track : null;
+}
+
+// Recompute the intersection of listeners' permissions after the catalog lookup.
+// Neither surface accepts a client-supplied track as an automatic room favorite.
+export function playRoomSeed(interaction, channel, seed) {
+  return playQuery(interaction, seed.uri, {
+    roomMix: true, automaticSeed: true,
+    seedAvailable: () => roomFavorites(interaction, channel).some(entry => entry.track.uri === seed.uri),
+  });
 }
 
 export async function openAddSong(interaction) {
@@ -54,15 +71,11 @@ export async function startRoomMix(interaction) {
   if (sessionHasMusic(player)) {
     return interaction.reply(ephemeralText('A session is already going. Choose Add a song to join the queue.'));
   }
-  const favorites = roomFavorites(interaction, channel);
-  if (!favorites.length) return interaction.showModal(songModal('mix', binding));
-  const seed = favorites[Math.floor(Math.random() * Math.min(5, favorites.length))].track;
+  const seed = chooseRoomSeed(interaction, channel);
+  if (!seed) return interaction.showModal(songModal('mix', binding));
   return guardedMutation(interaction, async request => {
     if (!await checkScope(request, binding)) return;
-    return playQuery(request, seed.uri, {
-      roomMix: true, automaticSeed: true,
-      seedAvailable: () => roomFavorites(request, channel).some(entry => entry.track.uri === seed.uri),
-    });
+    return playRoomSeed(request, channel, seed);
   }, { playback: true, ordered: true });
 }
 

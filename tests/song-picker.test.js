@@ -110,6 +110,16 @@ test('an unresolved room member keeps private history out of the opening song', 
   assert.equal((await f.startMix()).result.title, 'Choose a starting song');
 });
 
+test('an unavailable automatic opener never echoes the catalog link in Discord', async t => {
+  const f = await discord(t, { search: () => ({ loadType: 'empty', tracks: [] }) });
+  f.client.stats = { available: true, voiceChannelIds: () => ['300'],
+    serverFavorites: () => ({ onRepeat: [{ track: trackReference(track('opening0001')) }] }) };
+  const { result } = await f.startMix();
+  assert.match(result.content, /Choose a starting song/);
+  assert.doesNotMatch(result.content, /opening0001|https:/);
+  assert.equal(f.manager.getPlayer('100'), undefined);
+});
+
 test('a full voice channel accepts requests when the bot already occupies a slot and can still speak', async t => {
   const f = await discord(t, { idle: false });
   const voice = f.channels.get('300');
@@ -162,4 +172,34 @@ test('a full queue replaces the private picker status with an error', async t =>
   assert.ok(!interaction.followedUp);
   assert.deepEqual(result.components, []);
   assert.match(JSON.stringify(result), /queue holds at most/i);
+});
+
+test('empty Discord views open a song picker or start the room with a private reply', async t => {
+  const f = await discord(t);
+  const { execute: queue } = await import('../src/commands/queue.js');
+  const { execute: nowPlaying } = await import('../src/commands/nowplaying.js');
+  const { execute: help } = await import('../src/commands/help.js');
+  const { buildPlayerPayload } = await import('../src/utils/messages.js');
+  for (const execute of [queue, nowPlaying, help]) {
+    let result;
+    await execute({ client: f.client, guild: f.guild, guildId: f.guild.id, user: f.users.get('200'), member: f.members.get('200'),
+      options: { getString: () => 'start' }, reply(payload) { result = payload; } });
+    assert.equal(result.flags, MessageFlags.Ephemeral);
+    const ids = result.components.flatMap(row => row.toJSON().components.map(item => item.custom_id));
+    assert.ok(ids.includes('music:v1:add') && ids.includes('music:v1:start'));
+  }
+  assert.equal((await f.use('music:v1:add')).result.title, 'Add a song');
+  assert.equal((await f.use('music:v1:start')).result.title, 'Choose a starting song');
+  f.client.stats = { available: true, voiceChannelIds: () => ['300'],
+    serverFavorites: () => ({ onRepeat: [{ track: trackReference(track('openingsong')) }] }) };
+  const { result, interaction } = await f.use('music:v1:start');
+  assert.equal(interaction.ephemeral, true);
+  assert.match(result.content, /Starting.*openingsong.*Autoplay/);
+  const player = f.manager.getPlayer('100');
+  assert.match((await f.use('music:v1:start')).result.content, /already going/);
+  player.queue.current = null;
+  player.playing = false;
+  const finished = buildPlayerPayload(player, { state: 'queue-finished' });
+  assert.deepEqual(finished.components.flatMap(row => row.toJSON().components.map(item => item.custom_id).filter(Boolean)), ['player:v1:add', 'player:v1:start']);
+  assert.equal((await f.use('player:v1:start')).interaction.ephemeral, true);
 });

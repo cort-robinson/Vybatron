@@ -63,6 +63,13 @@ export function playbackRate(player) {
   return Number.isFinite(combined) && combined > 0 ? combined : null;
 }
 
+// Lavalink's position getter advances at 1x between reports even under a
+// timescale filter. Discord and the portal should show the same song time.
+export function playingPosition(player) {
+  if (!player?.lastPositionChange || !Number.isFinite(player.lastPosition)) return player?.position;
+  return player.lastPosition + Math.max(0, Date.now() - player.lastPositionChange) * (playbackRate(player) ?? 1);
+}
+
 export function remainingTrackDuration(player, track = player?.queue?.current) {
   const info = track?.info;
   if (!info || info.isStream || !Number.isFinite(info.duration) || info.duration <= 0) return null;

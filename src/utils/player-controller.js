@@ -1,6 +1,6 @@
 import { PermissionFlagsBits } from 'discord.js';
-import { roomBallot } from './radio.js';
-import { buildPlayerPayload } from './messages.js';
+import { ballotSnapshot, roomBallot } from './radio.js';
+import { buildPlayerPayload, buildQueuePayload } from './messages.js';
 import { trackIdentity } from './presentation.js';
 import { sessionStatus, statusLabel } from './session-status.js';
 import {
@@ -298,6 +298,12 @@ export function withControllerLink(content, interaction, player) {
   if (!link || player?.textChannelId === interaction?.channelId || unlinked.has(interaction)) return content;
   if (presentationWritePending(`controller:${interaction.guildId}`)) return content;
   return `${content} Open player: ${link}`;
+}
+
+export function privateQueuePayload(client, player, page, ownerId, mine = false) {
+  const state = controllerSessionStatus(player);
+  const ballot = (state === 'playing' || state === 'paused') && ballotSnapshot(player, client);
+  return buildQueuePayload(player, page, ownerId, { mine, state, ballot });
 }
 
 // The session status every surface shows (see session-status.js).

@@ -187,6 +187,21 @@ export async function mockPortal(page: Page, options: { signedOut?: boolean; bas
         else state.library.mixes.push({ id: `import-${commands.length}`, name: String(o.name), ownerId: 'alex', version: 'c'.repeat(32), canEdit: true, tracks: add });
         await route.fulfill(reply({ ok: true, message: `Added ${add.length} tracks. ${found.length - add.length} track is already saved. 1 track couldn’t be matched to a public recording.`, snapshot: state.snapshot })); return;
       }
+      if (body.command === 'room' && body.subcommand === 'start') {
+        if (!o.query) {
+          await route.fulfill(reply({ ok: true, message: 'Choose a starting song to get the room mix going.', snapshot: state.snapshot })); return;
+        }
+        Object.assign(s, { status: 'playing', current: track('midnight-city', 'Midnight City', 'M83', 244_000, 'night'),
+          voiceChannel: s.viewerVoice, canStartMix: false, canControl: true, radio: true, durationMs: 244_000, positionMs: 0 });
+      }
+      if (body.command === 'room' && body.subcommand === 'vote' && s.ballot) {
+        for (const choice of s.ballot.choices) {
+          if (choice.selected) choice.votes--;
+          choice.selected = choice.trackId === body.expectedTrackId;
+          if (choice.selected) choice.votes++;
+        }
+        await route.fulfill(reply({ ok: true, message: 'Vote counted.', snapshot: state.snapshot })); return;
+      }
       if (body.command === 'pause') s.status = 'paused';
       if (body.command === 'resume') s.status = 'playing';
       if (body.command === 'stop') { s.status = 'idle'; s.current = null; s.queue = []; s.sleep = null; state.snapshot.savedSession.exists = false; }

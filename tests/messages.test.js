@@ -276,3 +276,20 @@ test('PORTAL_ORIGIN must be a bare HTTPS origin', () => {
     assert.throws(() => assertConfig(readConfig({ ...base, PORTAL_ORIGIN: bad })), /PORTAL_ORIGIN/);
   }
 });
+
+test('private queue estimates respect the actual speed and the configured stopping point', async () => {
+  const { setSleepTimer, cancelSleepTimer } = await import('../src/utils/sleep-timer.js');
+  const player = makePlayer(2);
+  Object.assign(player, { playing: true, position: 10_000, lastPosition: 0, lastPositionChange: Date.now() - 10_000,
+    filterManager: { data: { timescale: { speed: 1.25, rate: 1.6 } } } });
+  const description = () => buildQueuePayload(player).embeds[0].data.description;
+  assert.match(description(), /in ~0:(19|20)/);
+  assert.match(description(), /in ~0:(49|50)/);
+  setSleepTimer(player, { minutes: 1, now: Date.now() - 30_000, onFire() {} });
+  assert.equal((description().match(/in ~/g) || []).length, 1);
+  setSleepTimer(player, { afterTrack: true, onFire() {} });
+  assert.doesNotMatch(description(), /in ~/);
+  cancelSleepTimer(player);
+  player.node = { connected: false };
+  assert.doesNotMatch(description(), /in ~/);
+});

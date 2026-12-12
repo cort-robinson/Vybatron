@@ -13,6 +13,7 @@ import {
   requestControllerEnd,
 } from '../src/utils/player-controller.js';
 import { getPresentationDiagnostics, submitPresentationWrite } from '../src/utils/presentation-updates.js';
+import { refreshSuggestions, setRadio } from '../src/utils/radio.js';
 
 function track(id = 'one') {
   return { info: { title: id, author: 'Artist', identifier: id, uri: `https://example.com/${id}` } };
@@ -93,6 +94,33 @@ function assertEndedControls(payload) {
 }
 
 test.afterEach(resetControllers);
+
+test('a lookup shared across a track change puts the ballot on the current Discord controller', async () => {
+  const f = fixture();
+  const p = player();
+  const song = id => ({ info: { ...track(id).info, sourceName: 'youtube', duration: 120_000 } });
+  p.queue.current = song('current0001');
+  p.voiceChannelId = 'voice';
+  f.client.user = { id: 'bot', bot: true };
+  f.client.lavalink = { getPlayer: () => p };
+  const voice = { members: new Map([['listener', { id: 'listener', user: { bot: false } }]]) };
+  f.client.guilds = { cache: new Map([[p.guildId, { channels: { cache: new Map([['voice', voice]]) } }]]) };
+  const lookup = deferred();
+  p.search = () => lookup.promise;
+  setRadio(p, true);
+  const first = refreshSuggestions(p, f.client);
+  p.queue.current = song('current0002');
+  await createOrUpdate(f.client, p);
+  const second = refreshSuggestions(p, f.client);
+  const voting = () => f.payloads.at(-1).components.some(row => row.components.some(button => button.data.custom_id === 'player:v1:vote'));
+  assert.equal(voting(), false);
+  lookup.resolve({ loadType: 'playlist', tracks: ['pick0000001', 'pick0000002', 'pick0000003'].map(song) });
+  await Promise.all([first, second]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(voting(), true);
+  assert.equal(f.sends, 1);
+  assert.equal(f.edits, 1);
+});
 
 test('controller sends once, edits thereafter, and links to its origin', async () => {
   const f = fixture();
@@ -231,7 +259,7 @@ test('first-track recovery creates one visible controller and refresh never resu
   assert.equal(payload.embeds[0].data.title, 'Queue Finished');
   assert.doesNotMatch(payload.embeds[0].data.description, /Now Playing/);
   const available = payload.components.flatMap(row => row.components).filter(item => item.data.custom_id && !item.data.disabled);
-  assert.deepEqual(available.map(item => item.data.label), ['Add a song']);
+  assert.deepEqual(available.map(item => item.data.label), ['Add a song', 'Start room mix']);
   assert.equal(f.sends, 1);
 });
 

@@ -55,6 +55,7 @@ function interaction(customId, currentPlayer, { voice = 'voice', values = [], ti
     customId,
     guildId: 'guild',
     channelId: 'text',
+    guild: { channels: { cache: new Map(['voice', 'text'].map(id => [id, { guildId: 'guild', permissionsFor: () => ({ has: () => true }) }])) } },
     user: { id: 'listener-id', username: 'listener' },
     member: { voice: { channel: voice ? { id: voice } : null } },
     client: { lavalink: { getPlayer: () => currentPlayer } },
@@ -278,6 +279,14 @@ test('history replay is owner-bound, session-bound, voice-guarded, and stale-saf
   await handleMessageComponent(otherOwner);
   assert.match(otherOwner.calls[0][1].content, /Only the person/);
 
+  for (const denied of [selection(), interaction(`history:v2:refresh:listener-id:${session}:0`, p)]) {
+    denied.guild.channels.cache.delete('text');
+    await handleMessageComponent(denied);
+    assert.match(denied.calls[0][1].content, /not visible/);
+    assert.doesNotMatch(JSON.stringify(denied.calls), /Track 3/);
+    assert.equal(p.queue.tracks.length, 2);
+  }
+
   const stale = selection({ selected: '1:000000000000' });
   await handleMessageComponent(stale);
   assert.equal(p.queue.tracks.length, 2);
@@ -376,4 +385,47 @@ test('controls reopen once a seek or skip cancels the recovery the controller an
   const toggle = interaction('player:v1:toggle', p);
   await handleMessageComponent(toggle);
   assert.equal(p.pauseCalls, 1);
+});
+
+test('My requests preserves queue numbers across pages and rejects stale and foreign jumps', async () => {
+  const p = player();
+  p.queue.tracks = Array.from({ length: 25 }, (_, i) => ({ ...track(i + 1), requester: { id: i % 2 ? 'listener-id' : 'other' } }));
+  const open = interaction('player:v1:queue', p);
+  await handleMessageComponent(open);
+  const payload = open.calls[0][1];
+  assert.match(payload.embeds[0].data.description, /Your next request.*#2.*2:00/);
+  const button = (body, pattern) => body.components[0].toJSON().components.find(component => pattern.test(component.label)).custom_id;
+  const mine = button(payload, /My requests \(12\)/);
+  const filtered = interaction(mine, p, { voice: null });
+  await handleMessageComponent(filtered);
+  const privatePage = filtered.calls[0][1];
+  assert.match(privatePage.embeds[0].data.description, /\*\*2\.\*\* Track 2 .*in ~2:00/);
+  assert.doesNotMatch(privatePage.embeds[0].data.description, /\*\*1\.\*\* Track 1 /);
+  const next = interaction(button(privatePage, /^Next$/), p);
+  await handleMessageComponent(next);
+  const second = next.calls[0][1];
+  const select = second.components[1].toJSON().components[0];
+  assert.deepEqual(select.options.map(item => item.value.split(':')[0]), ['22', '24']);
+  const jump = () => interaction(select.custom_id, p, { values: [select.options[0].value] });
+  const other = jump(); other.user.id = 'other';
+  await handleMessageComponent(other);
+  assert.match(other.calls[0][1].content, /Only the person/);
+  p.queue.tracks[21].requester.id = 'other';
+  const stale = jump();
+  await handleMessageComponent(stale);
+  assert.match(stale.calls[1][1].content, /queue changed/i);
+  assert.deepEqual(p.skipCalls, []);
+  p.queue.tracks[21].requester.id = 'listener-id';
+  const valid = jump();
+  await handleMessageComponent(valid);
+  assert.deepEqual(p.skipCalls, [22]);
+  const replacement = player();
+  replacement.queue.tracks = p.queue.tracks;
+  for (const id of [mine, button(second, /All songs/), select.custom_id]) {
+    const old = interaction(id, replacement, { values: [select.options[0].value] });
+    await handleMessageComponent(old);
+    assert.match(old.calls[0][1].content, /session.*(changed|ended)/i);
+    assert.ok(!old.calls[0][1].embeds);
+  }
+  assert.deepEqual(replacement.skipCalls, []);
 });

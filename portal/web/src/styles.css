@@ -1213,11 +1213,8 @@ p, .continue-text > span, .section-description, .field-hint { text-wrap: pretty;
   .library-track-list .track-text strong, .history-list .track-text strong { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 }
 
-/* The smallest phones: the playing card and the mini player give the title more of the row. */
+/* The mini player gives the title more space on the smallest phones. */
 @media (max-width: 380px) {
-  .continue-feature:has(.continue-open) { grid-template-columns: 48px minmax(0, 1fr) 44px; gap: 10px; padding: 12px; }
-  .continue-feature:has(.continue-open) .continue-art { width: 48px; height: 48px; }
-  .continue-feature:has(.continue-open) .continue-text strong { font-size: 16px; }
   .player-expand-trigger > .artwork { width: 40px; height: 40px; }
   .collapsed .player-footer { padding-inline: max(8px, env(safe-area-inset-left, 0px)) max(4px, env(safe-area-inset-right, 0px)); }
 }

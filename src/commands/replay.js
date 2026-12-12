@@ -1,5 +1,5 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
-import { requireControl, recheckEnqueueRequest } from '../utils/guards.js';
+import { requireControl, recheckEnqueueRequest, requireSessionVisibility } from '../utils/guards.js';
 import { enqueueTracks, resolveReferences } from '../utils/enqueue.js';
 import { historyTracks, replayHistoryTrack } from '../utils/history.js';
 import { ephemeralText, textPayload } from '../utils/messages.js';
@@ -41,12 +41,14 @@ export async function execute(interaction) {
     await refresh(interaction.client, player);
     return interaction.editReply(textPayload('Queued the historical recording to replay next.'));
   }
+  if (!await requireSessionVisibility(interaction, player)) return;
   const original = historyTracks(player)[position - 1];
   if (!original) return interaction.reply(ephemeralText('No track at that history position. Open /history to choose a recent track.'));
   const identity = trackIdentity(original);
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   interaction.portalMutationStarted?.();
   const result = await replayHistoryTrack(player, position, identity);
+  if (!await requireSessionVisibility(interaction, player)) return;
   if (result.error) return interaction.editReply(textPayload(result.error));
   await refresh(interaction.client, player);
   return interaction.editReply(textPayload(withControllerLink(

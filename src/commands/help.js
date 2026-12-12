@@ -12,7 +12,7 @@ export const data = new SlashCommandBuilder()
 
 export async function execute(interaction) {
   return interaction.reply({
-    ...buildHelpPayload(interaction.client, interaction.options.getString('topic') || 'start', interaction.user.id, { inviteUrl: await inviteUrlFor(interaction.client, interaction.user.id) }),
+    ...buildHelpPayload(interaction.client, interaction.options.getString('topic') || 'start', interaction.user.id, { guildId: interaction.guildId, inviteUrl: await inviteUrlFor(interaction.client, interaction.user.id) }),
     flags: MessageFlags.Ephemeral,
   });
 }

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { positionAt } from './timing';
 import type { GuildSnapshot } from './types';
 
 // The position advances locally between snapshots while a song plays. One shared clock ticks only
@@ -20,7 +21,5 @@ export function usePosition({ session, receivedAt, live }: Clock) {
   const track = session?.current;
   const moving = !!track && session.status === 'playing' && !session.starting && live;
   const clock = useSyncExternalStore(moving ? subscribe : still, () => moving ? now : 0);
-  if (!track) return 0;
-  const duration = session.durationMs || track.durationMs || 0;
-  return Math.min(duration || Infinity, Math.max(0, (session.positionMs || 0) + (moving ? Math.max(0, clock - receivedAt) : 0)));
+  return session ? positionAt(session, receivedAt, moving ? clock : receivedAt) : 0;
 }

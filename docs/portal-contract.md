@@ -93,12 +93,13 @@ runtime objects and credential-bearing data. Maintain existing command meanings.
     status: 'idle'|'playing'|'paused'|'recovering'|'unavailable',
     voiceChannel: {id,name}|null, textChannel: {id,name}|null,
     current: Track|null, queue: Track[], suggestions: Track[], hasPrevious: boolean,
-    positionMs: number, durationMs: number,
+    positionMs: number, durationMs: number, playbackRate: number|null,
     volume: number, filter: string, repeat: 'off'|'track'|'queue',
     radio: boolean, autoplay: 'off'|'on'|'listening', fairQueue: boolean,
     sleep: {mode:'time', endsAt:number}|{mode:'track'}|null,
     listeners: {id,displayName,avatarUrl:string|null}[],
-    canAdd: boolean, canControl: boolean, canVote: boolean, reason: string|null,
+    canAdd: boolean, canStartMix: boolean, canControl: boolean, canVote: boolean, reason: string|null,
+    ballot: {id:string,choices:{trackId:string,votes:number,selected:boolean}[]}|null,
     viewerVoice: {id,name}|null
   },
   savedSession: {exists:boolean, savedAt:number|null, positionMs:number,
@@ -115,6 +116,16 @@ reason; do not reveal restricted channel ids/name/tracks/listeners/checkpoint.
 they are not queue positions and are empty when hidden or inactive. `radio` is
 whether autoplay is active for the session (server `autoplay` mode or a /radio
 override). Clients must treat missing `suggestions`/`autoplay` as empty/off.
+`playbackRate` is the effective timescale (speed × rate). A null value means
+that a reliable wait estimate is unavailable. Older snapshots omit it, so the
+client falls back to the preset. Queue positions always refer to the full queue.
+`canStartMix` offers a room mix in an idle voice channel with DJ and add access
+when there is no visible saved session to resume. A missing flag means false.
+`ballot` is available to eligible listeners in the current voice channel when
+two or more suggestions can follow the song. Each choice points to a public
+suggestion ID, in order, and shows its count and only the viewer’s selection.
+Treat missing, closed or mismatched ballots as unavailable. Vote counts update
+through the change feed without changing the playback revision.
 `sleep` is the session's sleep timer: `time` stops at `endsAt` (epoch ms), `track`
 stops when the current track finishes. It is null when unset or hidden; clients must
 treat a missing field as null.
@@ -409,6 +420,20 @@ show is a read like nowplaying),
 session resume/discard. radio promote/remove/less carry `expectedTrackId` (the
 selected suggestion, or the current autoplay pick for less without a position);
 promote is an ordinary addition (the pick stays bot-requested and `suggested`), the others need playback control.
+
+The portal also accepts two `room` subcommands that share the Discord controls.
+
+- `start` requires `expectedRevision` and `options.voice` (the viewer’s current
+  voice channel ID). It needs an idle session and DJ access. An optional
+  `options.query` selects a single starting song. Without it the bot chooses
+  from server favorites visible to everyone present, rechecking after lookup.
+  If no song qualifies, the response leaves the room idle and asks for a song.
+- `vote` requires `options.ballot` (16 lowercase hex digits for this playback
+  turn) and `expectedTrackId` (the 24-digit hex suggestion ID). Listeners in
+  voice can replace their own vote without the DJ role or a queue revision.
+  A closed ballot or missing choice returns 409. Refresh without retrying.
+  Queued requests take priority. Votes remain in memory for this turn only.
+
 Server favorites:
 top show(list?: on-repeat|forgotten-gems, page?: 1-3) and top play(list?, shuffle?: boolean).
 `top play` is an ordinary addition (canAdd rules, no revision) that resolves the actor's

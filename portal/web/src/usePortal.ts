@@ -10,10 +10,11 @@ import { fromList, isListed } from './favorites';
 export interface Notice { id: number; kind: 'success' | 'error' | 'info'; message: string }
 // Non-optimistic commands that still bind to the session the user saw.
 const conflicting = new Set(['playnext', 'session', 'replay', 'back']);
-const bindsToSession = (body: Command) => conflicting.has(body.command) || (body.command === 'mix' && body.subcommand === 'save') || (body.command === 'favorite' && body.subcommand === 'add');
-// Changes to the listener's own library or the server's settings never depend on
-// the session on screen, so they travel beside playback instead of behind it.
-const libraryOnly = (body: Command) => (body.command === 'favorite' && ['remove', 'clear', 'import'].includes(body.subcommand || ''))
+const bindsToSession = (body: Command) => conflicting.has(body.command) || (body.command === 'room' && body.subcommand === 'start') || (body.command === 'mix' && body.subcommand === 'save') || (body.command === 'favorite' && body.subcommand === 'add');
+// Votes name their own turn and song. Like library and settings changes,
+// they must never stall or discard unrelated playback controls.
+const roomVote = (body: Command) => body.command === 'room' && body.subcommand === 'vote';
+const independentOfPlayback = (body: Command) => roomVote(body) || (body.command === 'favorite' && ['remove', 'clear', 'import'].includes(body.subcommand || ''))
   || (body.command === 'mix' && ['delete', 'import'].includes(body.subcommand || '')) || body.command === 'settings';
 const freshnessMs = 25_000;
 const reconnectReason = 'Reconnect for fresh state before making changes.';
@@ -478,6 +479,7 @@ export function usePortal() {
     if (!fresh.current || lapsed() || !current.current || !bootstrap) return false;
     const s = current.current;
     switch (capability) {
+      case 'startMix': return s.session.canStartMix === true;
       case 'add': return s.session.canAdd;
       case 'control': return s.session.canControl;
       case 'vote': return s.session.canVote;
@@ -591,7 +593,10 @@ export function usePortal() {
       }
       // A playback change is already on screen; other actions, and an addition's
       // queue position, confirm.
-      if (!intent || intent.track) notify(result.message || 'Done.', 'success');
+      if (body.command === 'room' && body.subcommand === 'start') {
+        if (result.snapshot?.session.current && result.snapshot.session.radio) notify('Room mix started. Requests play first.', 'success');
+        else notify(result.message || 'Choose a starting song.', body.options?.query ? 'error' : 'info');
+      } else if (!intent || intent.track) notify(result.message || 'Done.', 'success');
       // The reply carries no library, so it's re-read quietly behind what's already shown.
       if (touchesLibrary) void libraryRefreshRef.current();
       return true;
@@ -603,8 +608,13 @@ export function usePortal() {
       if (intent) { entry.intent = null; discard(behind()); }
       if (error instanceof ApiError && error.status === 401) expireAuth();
       else if (error instanceof ApiError && error.status === 409) {
-        await Promise.all([refreshRef.current(), libraryRefreshRef.current()]);
-        notify('The session or library changed. Review the refreshed state, then try your action again.', 'error');
+        if (roomVote(body)) {
+          await refreshRef.current();
+          notify('The vote closed or the choices changed. Check the latest picks.', 'info');
+        } else {
+          await Promise.all([refreshRef.current(), libraryRefreshRef.current()]);
+          notify('The session or library changed. Review the refreshed state, then try your action again.', 'error');
+        }
       } else {
         const uncertain = error instanceof ApiError && [0, 503].includes(error.status);
         notify(`${errorMessage(error)}${uncertain ? ' Check the refreshed state before trying again; this action may have completed.' : ''}`, 'error');
@@ -662,7 +672,7 @@ export function usePortal() {
     const id = activeGuild.current; const epoch = generation.current; const verified = current.current;
     const key = `${body.command}:${body.subcommand || ''}`;
     const optimistic = isOptimistic(body); const addition = isAddition(body, tracks);
-    const lane: Lane = libraryOnly(body) ? 'library' : 'session';
+    const lane: Lane = independentOfPlayback(body) ? 'library' : 'session';
     // A second identical tap while the first is still on its way is the same change.
     if (!optimistic && !addition) {
       const signature = JSON.stringify(body);

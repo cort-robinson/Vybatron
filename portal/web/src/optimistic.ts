@@ -1,3 +1,4 @@
+import { positionAt } from './timing';
 import type { Command, GuildSnapshot, Track } from './types';
 
 // Playback controls that apply to the screen immediately. The bot remains the
@@ -19,7 +20,7 @@ export interface Intent {
   // Verified revision the prediction was built on; structural predictions stop
   // applying as soon as newer verified state arrives.
   baseRevision: string;
-  // Position anchor for pause/resume/seek/skip predictions.
+  // Position at the instant a control changes the playback clock.
   anchor: { positionMs: number; at: number; trackId: string | null } | null;
   sent: boolean;
   createdAt: number;
@@ -49,9 +50,7 @@ const sameTracks = (a: { current: string | null; queue: string[] }, b: { current
   a.current === b.current && a.queue.length === b.queue.length && a.queue.every((id, index) => id === b.queue[index]);
 
 export function displayedPosition(snapshot: GuildSnapshot, receivedAt: number, now: number) {
-  const session = snapshot.session; const duration = session.durationMs || session.current?.durationMs || 0;
-  const elapsed = session.status === 'playing' && !session.starting ? Math.max(0, now - receivedAt) : 0;
-  return Math.max(0, Math.min(duration || Infinity, session.positionMs + elapsed));
+  return positionAt(snapshot.session, receivedAt, now);
 }
 
 function seconds(timestamp: unknown) {
@@ -74,7 +73,7 @@ export function createIntent(id: number, body: Command, view: GuildSnapshot, ver
   if (command.command === 'radio' && !suggestionEdit(command) && session.radio === (command.subcommand === 'on')) return null;
   const position = displayedPosition(view, receivedAt, now);
   const target = command.command === 'seek' ? seconds(options.timestamp) : null;
-  const anchor = command.command === 'pause' || command.command === 'resume' ? { positionMs: position, at: now, trackId: session.current?.id || null }
+  const anchor = ['pause', 'resume', 'filter'].includes(command.command) && session.current ? { positionMs: position, at: now, trackId: session.current.id }
     : command.command === 'seek' && target !== null ? { positionMs: target, at: now, trackId: session.current?.id || null }
     : command.command === 'skip' || command.command === 'skipto' ? { positionMs: 0, at: now, trackId: null } : null;
   return { id, command, slot, expects: STRUCTURAL.has(command.command) ? identities(view) : null,
@@ -91,7 +90,7 @@ function predict(intent: Intent, snapshot: GuildSnapshot): GuildSnapshot | null 
       s.status = command.command === 'pause' ? 'paused' : 'playing';
       break;
     case 'volume': s.volume = Number(o.level); break;
-    case 'filter': s.filter = String(o.preset); break;
+    case 'filter': s.filter = String(o.preset); s.playbackRate = undefined; break;
     case 'loop': s.repeat = o.mode as typeof s.repeat; break;
     case 'seek': if (!s.current || !intent.anchor) return null; break;
     case 'skip': case 'skipto': {
@@ -103,7 +102,7 @@ function predict(intent: Intent, snapshot: GuildSnapshot): GuildSnapshot | null 
       // Repeating the queue sends the song that was playing to its end; skipped-over songs leave.
       if (s.repeat === 'queue') s.queue.push(skipped);
       // The next song holds at its start until the bot says its audio is moving.
-      s.durationMs = s.current.durationMs; s.starting = true;
+      s.durationMs = s.current.durationMs; s.starting = true; s.ballot = null;
       break;
     }
     case 'remove': {
@@ -152,7 +151,8 @@ export function applyIntents(verified: GuildSnapshot, receivedAt: number, intent
     if (!next) continue;
     snapshot = next;
     // A position prediction only holds for the track it was made on.
-    if (intent.anchor && (intent.anchor.trackId === null || intent.anchor.trackId === snapshot.session.current?.id)) {
+    if (intent.anchor && (intent.anchor.trackId === null || intent.anchor.trackId === snapshot.session.current?.id)
+      && (intent.command.command !== 'filter' || intent.anchor.at >= anchor)) {
       snapshot.session.positionMs = intent.anchor.positionMs; anchor = intent.anchor.at;
     }
   }

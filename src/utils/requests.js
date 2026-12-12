@@ -55,9 +55,13 @@ export async function withGuildMutation(guildId, operation, { ordered = false } 
   }
 }
 
+// Starting a room from a button can open a modal. Once a song is chosen,
+// defer a private reply so the acknowledgement never edits a shared player.
+const startsMix = id => id === 'player:v1:start' || id === 'music:v1:start';
+
 export async function acknowledgeMutation(interaction) {
   if (interaction.deferred || interaction.replied) return;
-  if (interaction.isModalSubmit?.() || interaction.customId?.startsWith('mixtape:queue:')) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  if (interaction.isModalSubmit?.() || startsMix(interaction.customId) || interaction.customId?.startsWith('mixtape:queue:')) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   else if (interaction.isMessageComponent?.()) await interaction.deferUpdate();
   else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 }
@@ -90,9 +94,11 @@ export function commandMutationPolicy(name, action) {
   const libraryOnly = (['favorite', 'mix'].includes(name) && !['play', 'load'].includes(action)) || name === 'settings' || (name === 'radio' && action === 'mytaste');
   // Additions keep their order among themselves; only /play looks its song up
   // outside the playback lane (when a session exists).
-  const addition = ['play', 'playnext', 'replay', 'transfer'].includes(name) || (name === 'radio' && action === 'promote')
+  const addition = (name === 'room' && action === 'start') || ['play', 'playnext', 'replay', 'transfer'].includes(name) || (name === 'radio' && action === 'promote')
     || (['favorite', 'mix', 'top', 'mymix'].includes(name) && ['play', 'load'].includes(action));
-  return { readOnly, playback: !libraryOnly, urgent: name === 'stop' || (name === 'radio' && action === 'off'),
+  // Voting writes only to a turn-bound map. A slow voter authority lookup
+  // must not hold up playback and queue edits.
+  return { readOnly, playback: !libraryOnly, urgent: name === 'stop' || (name === 'radio' && action === 'off') || (name === 'room' && action === 'vote'),
     ...(addition && { ordered: true }), ...(name === 'play' && { lookupOutsideLane: true }) };
 }
 
@@ -107,9 +113,9 @@ function activityState(interaction) {
   if (!interaction.client.library?.recordActivity || interaction.commandName === 'favorite' || interaction.customId?.includes('favorite')) return null;
   const name = interaction.commandName;
   const action = interaction.options?.getSubcommand?.(false);
-  const queueEdit = interaction.customId?.startsWith('mixtape:queue:') || ['play', 'playnext', 'transfer', 'clear', 'remove', 'move', 'shuffle', 'skip', 'skipto', 'back', 'stop', 'replay', 'voteskip'].includes(name)
+  const queueEdit = startsMix(interaction.customId) || interaction.customId?.startsWith('mixtape:queue:') || ['play', 'playnext', 'transfer', 'clear', 'remove', 'move', 'shuffle', 'skip', 'skipto', 'back', 'stop', 'replay', 'voteskip'].includes(name)
     || (['mix', 'top', 'mymix'].includes(name) && ['load', 'play'].includes(action)) || (name === 'radio' && action === 'promote') || (name === 'session' && ['resume', 'discard'].includes(action))
-    || (name === 'mix' && action === 'start') || /^music:v1:(?:pick:|submit:)/.test(interaction.customId || '')
+    || (['mix', 'room'].includes(name) && action === 'start') || /^music:v1:(?:pick:|submit:)/.test(interaction.customId || '')
     || /^(?:queue:.*:jump:|history:.*:replay:|player:v1:(?:skip|back|shuffle|stop-confirm)$)/.test(playerActionId(interaction) || '');
   if (name !== 'settings' && !queueEdit) return null;
   const player = interaction.client.lavalink?.getPlayer(interaction.guildId);

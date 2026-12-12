@@ -5,6 +5,7 @@ import type { Palette } from '../art';
 import type { Skin } from '../skin';
 import { prefersReducedMotion } from '../motion';
 import { usePosition, type Clock } from '../position';
+import { playbackRate } from '../timing';
 import { time } from '../format';
 import { IconButton } from '../components/ui';
 import { startVisualizer, type View, type Visualizer } from './engine';
@@ -19,14 +20,11 @@ type Scene = { clock: Clock; palette: Palette; skin: Skin; guildId: string | nul
 // page's clock run a little behind. A best estimate, tunable; this device's own player reports
 // the position it is playing, so it needs none.
 export const DISCORD_LAG_MS = 120;
-// The speed presets (src/utils/filters.js) run a song's own time faster or slower than the clock.
-// This device's player plays songs as they are.
-const RATES: Record<string, number> = { nightcore: 1.12, slow: .85 };
 // Where the song is, as the engine needs it: it advances the position itself between snapshots.
 function useView({ clock, palette, skin, guildId, local }: Scene, animate: boolean, full: boolean, lite: boolean): View {
   const { session, receivedAt, live } = clock; const track = session?.current;
   return { preset: usePreset(skin), seed: track?.id || 'idle', playing: !!track && session?.status === 'playing' && live, positionMs: track ? session?.positionMs || 0 : 0, at: receivedAt, palette, animate, full, lite,
-    guildId, video: track && !track.isStream ? youtubeId(track.uri) : null, lagMs: local ? 0 : DISCORD_LAG_MS, rate: local ? 1 : RATES[session?.filter || ''] || 1 };
+    guildId, video: track && !track.isStream ? youtubeId(track.uri) : null, lagMs: local ? 0 : DISCORD_LAG_MS, rate: local ? 1 : playbackRate(session) };
 }
 
 // The canvas is made here rather than rendered, so every mount (React's development double mount

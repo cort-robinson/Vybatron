@@ -3,8 +3,9 @@ import { plainText, trackIdentity } from './presentation.js';
 import { songKey } from './song-identity.js';
 import { withTimeout, enqueueTracks } from './enqueue.js';
 import { acquirePlaybackRequest } from './maintenance.js';
-import { setNotice } from './player-controller.js';
+import { controllerSessionStatus, requestControllerRefresh, setNotice } from './player-controller.js';
 import { AUTOPLAY_MODES } from './library.js';
+import { sleepTimer } from './sleep-timer.js';
 import { nextListener, rankedSeeds, rankShared, readRoomTaste, recordTurn } from './room-taste.js';
 
 export { AUTOPLAY_MODES };
@@ -263,7 +264,15 @@ function recordFailure(player, state) {
 export async function refreshSuggestions(player, client, { timeoutMs = 8000, random = Math.random, now = Date.now } = {}) {
   if (!autoplayActive(client, player)) return false;
   const state = stateFor(player);
-  if (state.pending) return state.pending;
+  const generation = state.generation;
+  if (state.pending) {
+    // trackStart can already be fetching the server's default autoplay mix
+    // when the DJ selects a new seed. Only share a lookup for the same mix.
+    if (state.pendingGeneration === generation) return state.pending;
+    await state.pending;
+    if (state.generation !== generation || !current(player, client)) return false;
+    return refreshSuggestions(player, client, { timeoutMs, random, now });
+  }
   if (state.filling) return false;
   if ((player.queue.tracks?.length || 0) >= AUTOPLAY_LIMITS.refillBelow
     || player.getData?.('vybertron.stopping') === true || !audiencePresent(client, player, state)) return false;
@@ -271,7 +280,7 @@ export async function refreshSuggestions(player, client, { timeoutMs = 8000, ran
   if (state.suggestions.length >= AUTOPLAY_LIMITS.suggestions) return false;
   const release = acquirePlaybackRequest(client);
   if (!release) return false;
-  const generation = state.generation;
+  state.pendingGeneration = generation;
   state.pending = (async () => {
     let added = false;
     try {
@@ -291,7 +300,15 @@ export async function refreshSuggestions(player, client, { timeoutMs = 8000, ran
     } catch {
       if (state.generation === generation && !added) recordFailure(player, state);
       return added;
-    } finally { state.pending = null; release(); }
+    } finally {
+      state.pending = null;
+      release();
+      // A mix or /radio on can start discovery after trackStart has already
+      // painted the controller. Refresh once per lookup, whichever started it.
+      if (added && player.queue.current && state.generation === generation && current(player, client)) {
+        requestControllerRefresh(client, player);
+      }
+    }
   })();
   return state.pending;
 }
@@ -313,20 +330,36 @@ export function beginRadioTurn(player) {
   stateFor(player).ballot = null;
 }
 
-export function roomBallot(player, client) {
-  if (!player.queue.current || player.queue.tracks.length || (player.repeatMode ?? 'off') !== 'off' || !autoplayActive(client, player)) return null;
-  const state = stateFor(player);
+function ballotOpen(player, client) {
+  return player?.queue?.current && !player.queue.tracks.length && (player.repeatMode ?? 'off') === 'off'
+    && autoplayActive(client, player) && sleepTimer(player)?.mode !== 'track'
+    && !player.getData?.('vybertron.stopping') && player.node?.connected !== false
+    && ['playing', 'paused'].includes(controllerSessionStatus(player));
+}
+
+export function roomBallot(player, client, viewerId) {
+  if (!ballotOpen(player, client)) return null;
   pruneSuggestions(player, client);
+  return ballotSnapshot(player, client, viewerId);
+}
+
+// Frequent portal reads count only present listeners. Recomputing taste and
+// pruning the actual suggestions belongs to player events and vote admission.
+export function ballotSnapshot(player, client, viewerId) {
+  if (!ballotOpen(player, client)) return null;
+  const state = stateFor(player);
   if (state.suggestions.length < 2) return null;
   if (state.ballot?.track !== player.queue.current) {
     state.ballot = { track: player.queue.current, id: randomBytes(8).toString('hex'), votes: new Map() };
   }
   const eligible = new Set(presentMembers(client, player).map(member => member.id));
-  const choices = state.suggestions.map(({ track }) => ({ id: trackIdentity(track), track, votes: 0 }));
+  const choices = state.suggestions.map(({ track }) => ({ id: trackIdentity(track), track, votes: 0, selected: false }));
   for (const [user, choice] of state.ballot.votes) {
     const selected = choices.find(item => item.id === choice);
-    if (eligible.has(user) && selected) selected.votes++;
-    else state.ballot.votes.delete(user);
+    if (eligible.has(user) && selected) {
+      selected.votes++;
+      if (user === viewerId) selected.selected = true;
+    } else state.ballot.votes.delete(user);
   }
   return { id: state.ballot.id, choices };
 }

@@ -7,7 +7,7 @@ import { SESSION_STATUS } from './session-status.js';
 // for slash commands, the portal and Discord buttons; the buttons listed are the
 // ones the recovering player leaves enabled (messages.js playerComponents).
 const RECOVERY_COMMANDS = new Set(['skip', 'skipto', 'back', 'stop', 'clear', 'voteskip', 'favorite', 'mix', 'replay', 'remove', 'move', 'shuffle', 'loop', 'radio', 'sleep']);
-const RECOVERY_COMPONENTS = [/^player:v1:(skip|stop|stop-confirm)$/, /^queue:v[12]:jump:/, /^history:v2:replay:/];
+const RECOVERY_COMPONENTS = [/^player:v1:(skip|stop|stop-confirm)$/, /^queue:v[123]:jump:/, /^history:v2:replay:/];
 
 export function allowedWhileRecovering(interaction) {
   const id = playerActionId(interaction) || '';
@@ -31,13 +31,19 @@ async function reject(interaction, message) {
   if (interaction.portalReject) return interaction.portalReject(message);
   const payload = ephemeralText(message);
   try {
-    if (interaction.deferred && (!interaction.isMessageComponent?.() || interaction.customId?.startsWith('music:v1:pick:'))) {
+    if (interaction.deferred && (interaction.ephemeral || !interaction.isMessageComponent?.() || interaction.customId?.startsWith('music:v1:pick:'))) {
       const { flags, ...edit } = payload;
       await interaction.editReply(edit);
     } else if (interaction.deferred || interaction.replied) await interaction.followUp(payload);
     else await interaction.reply(payload);
   } catch {}
   return null;
+}
+
+// Discord marks a full channel unjoinable even when the bot occupies its last slot.
+export function botCanJoin(channel, active, bot) {
+  return Boolean(channel && (channel.joinable !== false || (active?.connected && active.voiceChannelId === channel.id
+    && channel.full && channel.viewable && channel.permissionsFor?.(bot)?.has(PermissionFlagsBits.Connect))));
 }
 
 // V3: user must be in a voice channel.
@@ -49,14 +55,8 @@ export async function requireUserVoice(interaction, { checkBotAccess = false } =
   if (active?.voiceChannelId && active.voiceChannelId !== channel.id) {
     return reject(interaction, 'Join the bot’s voice channel to add music or control this session.');
   }
-  if (checkBotAccess && channel.joinable === false) {
-    // Discord also marks a channel unjoinable when the connected bot occupies its last slot.
-    const occupiesSlot = active?.connected && active.voiceChannelId === channel.id && channel.full && channel.viewable
-      && channel.permissionsFor?.(interaction.client.user)?.has(PermissionFlagsBits.Connect);
-    if (!occupiesSlot) return reject(
-      interaction,
-      'Vybatron can’t join that voice channel. Check its View Channel and Connect permissions, and make sure the channel isn’t full.'
-    );
+  if (checkBotAccess && !botCanJoin(channel, active, interaction.client.user)) {
+    return reject(interaction, 'Vybatron can’t join that voice channel. Check its View Channel and Connect permissions, and make sure the channel isn’t full.');
   }
   if (checkBotAccess && channel.speakable === false) {
     return reject(

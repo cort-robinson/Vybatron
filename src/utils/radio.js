@@ -355,11 +355,14 @@ export function ballotSnapshot(player, client, viewerId) {
   const eligible = new Set(presentMembers(client, player).map(member => member.id));
   const choices = state.suggestions.map(({ track }) => ({ id: trackIdentity(track), track, votes: 0, selected: false }));
   for (const [user, choice] of state.ballot.votes) {
+    // Reads during a brief disconnect must not erase a vote. The final
+    // handoff counts only members who are back in voice by then.
+    if (!eligible.has(user)) continue;
     const selected = choices.find(item => item.id === choice);
-    if (eligible.has(user) && selected) {
+    if (selected) {
       selected.votes++;
       if (user === viewerId) selected.selected = true;
-    } else state.ballot.votes.delete(user);
+    }
   }
   return { id: state.ballot.id, choices };
 }

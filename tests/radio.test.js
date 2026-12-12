@@ -291,6 +291,10 @@ test('the room votes once per listener and the winner takes the next automatic h
   assert.equal(vote('201', second), true);
   assert.deepEqual(roomBallot(player, client).choices.map(c => c.votes), [0, 1, 1]);
   channel.members.delete('201');
+  assert.deepEqual(roomBallot(player, client).choices.map(c => c.votes), [0, 0, 1]);
+  channel.members.set(...members[1]);
+  assert.equal(roomBallot(player, client, '201').choices[1].selected, true);
+  channel.members.delete('201');
   player.queue.tracks.push(song('human000001'));
   assert.equal(roomBallot(player, client), null);
   assert.equal(await fillRadioQueue(player, current, client), false);

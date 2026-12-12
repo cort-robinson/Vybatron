@@ -118,6 +118,27 @@ test('a closed ballot refreshes without retrying the vote or dropping playback c
   expect(f.commands).toHaveLength(2);
 });
 
+test('Listening Wall on TV previews the vote and opens it from the remote', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => localStorage.setItem('vybertron.skin', 'wall'));
+  const f = await votingRoom(page);
+  await page.goto('/?tv=1');
+  const tv = page.getByTestId('tv-home');
+  await expect(tv).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(tv.getByRole('button', { name: 'Browse' })).toBeInViewport({ ratio: 1 });
+  const open = tv.getByRole('button', { name: 'Vote on the next song' });
+  await expect(tv.locator('.queue-filmstrip')).toContainText('City Lights');
+  await open.focus();
+  await page.keyboard.press('Enter');
+  const vote = page.getByRole('dialog').getByRole('button', { name: /^Vote for City Lights / });
+  await expect(vote).toBeVisible();
+  await vote.focus();
+  await page.keyboard.press('Enter');
+  await expect(vote).toHaveAttribute('aria-pressed', 'true');
+  expect(f.commands.map(item => item.subcommand)).toEqual(['vote']);
+});
+
 test('My requests and local queue search keep absolute positions and never call the catalog', async ({ page }) => {
   const f = await mockPortal(page);
   const s = f.state.snapshot.session;

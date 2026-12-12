@@ -180,8 +180,10 @@ test('the portal starts from a favorite that everyone can see, without exposing 
   } };
   const snapshot = (await f.request()).body;
   assert.equal(snapshot.session.canStartMix, true);
+  const before = f.channelReads.length;
   const result = await f.command(start(snapshot));
   assert.equal(result.status, 200);
+  assert.equal(f.channelReads.slice(before).filter(read => read.id === '301').length, 2, 'check other channels once before and once after lookup');
   assert.ok(scopes.length >= 2);
   assert.ok(scopes.every(ids => ids.length === 1 && ids[0] === '300'));
   assert.equal(result.body.snapshot.session.canStartMix, false);

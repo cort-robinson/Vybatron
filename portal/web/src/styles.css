@@ -1146,7 +1146,7 @@ body > .menu-sheet-layer > .menu-panel.menu-sheet { position: relative; inset: a
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .light, .ambient-scene.moving .light, .ambient-scene.moving.immersive .artwork-field { animation: none; transform: none; }
-  .menu-panel, .dialog[open], .toast { animation: none; }
+  .menu-panel, .dialog[open], .toast, .sleeve-visuals { animation: none; }
   /* The sleeve still arrives, as a fade rather than a rise. */
   .sleeve-content, .sleeve-main > .player-identity, .sleeve-main > .player-context, .sleeve-queue { animation: none; }
   .queue-open .sleeve-queue, body > .menu-sheet-layer > .menu-panel.menu-sheet { animation: fade-in 160ms ease-out both; }
@@ -1313,7 +1313,7 @@ p, .continue-text > span, .section-description, .field-hint { text-wrap: pretty;
 .tv-home .range { height: 6vmin; min-height: 6vmin; }
 .tv-home .range::-webkit-slider-runnable-track { height: .9vmin; border-radius: .9vmin; }
 .tv-home .range::-webkit-slider-thumb { width: 2.8vmin; height: 2.8vmin; margin-top: -.95vmin; }
-.tv-transport { display: flex; align-items: center; gap: 2.4vmin; }
+.tv-transport { display: flex; align-items: center; flex-wrap: wrap; gap: 2.4vmin; }
 .tv-transport .icon-button { width: 10vmin; height: 10vmin; border-radius: 50%; color: var(--text); background: rgb(255 255 255 / .1); transition: background-color 160ms, transform 200ms var(--ease-out); }
 .tv-transport .icon-button svg { width: 4.8vmin; height: 4.8vmin; }
 .tv-transport .play-button { width: 12.5vmin; height: 12.5vmin; color: var(--primary-ink); background: var(--accent); }
@@ -1323,6 +1323,12 @@ p, .continue-text > span, .section-description, .field-hint { text-wrap: pretty;
 .tv-actions { display: flex; gap: 1.6vmin; margin-left: auto; }
 .tv-home .tv-action { min-height: 9vmin; padding: 0 2.6vmin; gap: 1.4vmin; font-size: 3vmin; border-radius: 4.5vmin; }
 .tv-home .tv-action svg { width: 3.8vmin; height: 3.8vmin; }
+/* Keep the time and the entire remote control row on narrower TV screens. */
+@media (max-aspect-ratio: 7/4) {
+  .tv-transport { justify-content: center; }
+  .tv-actions { margin-left: 0; }
+  .tv-home .tv-action { font-size: 2.7vmin; gap: 1vmin; padding-inline: 1.5vmin; }
+}
 .tv-home .tv-menu { position: relative; }
 .tv-home .tv-menu > .menu-panel { top: auto; bottom: calc(100% + 1.6vmin); right: 0; min-width: 56vmin; max-height: 70vh; overflow-y: auto; border-radius: 2vmin; padding: 1vmin; }
 .tv-home .tv-menu > .menu-panel button { min-height: 8vmin; font-size: 3.4vmin; gap: 2vmin; padding: 1vmin 2vmin; border-radius: 1.4vmin; }

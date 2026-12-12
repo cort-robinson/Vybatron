@@ -52,8 +52,11 @@ export function chooseRoomSeed(interaction, channel) {
 // Neither surface accepts a client-supplied track as an automatic room favorite.
 export function playRoomSeed(interaction, channel, seed) {
   return playQuery(interaction, seed.uri, {
-    roomMix: true, automaticSeed: true,
-    seedAvailable: () => roomFavorites(interaction, channel).some(entry => entry.track.uri === seed.uri),
+    roomMix: true,
+    automaticSeed: {
+      channel,
+      available: () => roomFavorites(interaction, channel).some(entry => entry.track.uri === seed.uri),
+    },
   });
 }
 
@@ -74,19 +77,19 @@ export async function startRoomMix(interaction) {
   const seed = chooseRoomSeed(interaction, channel);
   if (!seed) return interaction.showModal(songModal('mix', binding));
   return guardedMutation(interaction, async request => {
-    if (!await checkScope(request, binding)) return;
-    return playRoomSeed(request, channel, seed);
+    const checked = await checkScope(request, binding);
+    if (checked) return playRoomSeed(request, checked, seed);
   }, { playback: true, ordered: true });
 }
 
 async function checkScope(interaction, binding) {
   const channel = await requireUserVoice(interaction, { checkBotAccess: true });
-  if (!channel) return false;
-  if (scope(interaction, channel) === binding) return true;
+  if (!channel) return null;
+  if (scope(interaction, channel) === binding) return channel;
   const message = 'The voice session changed. Open the music controls again.';
   if (interaction.deferred) await interaction.editReply({ ...textPayload(message), components: [] });
   else await interaction.reply(ephemeralText(message));
-  return false;
+  return null;
 }
 
 export async function submitSong(interaction) {

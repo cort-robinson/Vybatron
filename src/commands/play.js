@@ -1,4 +1,5 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
+import { sessionHasMusic } from '../utils/session-status.js';
 import { canViewSession, requireUserVoice, recheckEnqueueRequest, hasDJAccess } from '../utils/guards.js';
 import { autocompleteTracks } from '../utils/autocomplete.js';
 import { textPayload } from '../utils/messages.js';
@@ -27,12 +28,10 @@ export async function execute(interaction) {
   return playQuery(interaction);
 }
 
-export function sessionHasMusic(player) {
-  return Boolean(player && (player.playing || player.paused || player.queue.current || player.queue.tracks.length));
-}
-
-export async function playQuery(interaction, query, { roomMix = false, automaticSeed = false, seedAvailable } = {}) {
-  const channel = await requireUserVoice(interaction, { checkBotAccess: true });
+export async function playQuery(interaction, query, { roomMix = false, automaticSeed } = {}) {
+  // Automatic picks are built immediately after checking voice in this same
+  // mutation. Recheck both voice and the audience after the catalog lookup.
+  const channel = automaticSeed?.channel ?? await requireUserVoice(interaction, { checkBotAccess: true });
   if (!channel) return;
   query ??= interaction.options.getString('query');
   const invalid = validatePlaybackQuery(query);
@@ -57,12 +56,12 @@ export async function playQuery(interaction, query, { roomMix = false, automatic
       ));
     }
     if (!result?.tracks?.length) {
-      return interaction.editReply(textPayload(searchFailureMessage(result, query)));
+      return interaction.editReply(textPayload(automaticSeed ? 'Couldn’t load the shared favorite. Choose a starting song or try the mix again.' : searchFailureMessage(result, query)));
     }
 
     if (!await recheckEnqueueRequest(interaction, player, channel, { checkDJ: roomMix })) return;
     if (roomMix && sessionHasMusic(player)) return interaction.editReply(textPayload('A session is already going. Choose Add a song to join the queue.'));
-    if (seedAvailable && !seedAvailable()) return interaction.editReply(textPayload('The room changed. Use /mix start again.'));
+    if (automaticSeed && !automaticSeed.available()) return interaction.editReply(textPayload('The room changed. Choose a starting song or try the mix again.'));
     if (roomMix && result.loadType === 'playlist') return interaction.editReply(textPayload('Choose one starting song for the mix. Use /play for a playlist.'));
     const starting = !player.playing && !player.paused && !player.queue.current;
     const previousQueueSize = player.queue.tracks.length;

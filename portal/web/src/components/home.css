@@ -82,14 +82,6 @@
 .continue-text > span:not(.continue-state) { color: var(--text-soft); font-size: 14px; overflow-wrap: anywhere; }
 .continue-text .continue-hint { color: var(--muted); }
 .continue-feature .button { min-height: 44px; padding: 9px 18px; font-size: 14px; }
-/* While a song plays, the bottom bar already shows it, so the card is a slim strip. */
-.continue-feature:has(.continue-open) { grid-template-columns: 56px minmax(0, 1fr) auto; gap: 16px; padding: 10px 14px 10px 10px; }
-.continue-feature:has(.continue-open) .continue-art { width: 56px; height: 56px; }
-.continue-feature:has(.continue-open) .continue-text strong { font-size: 17px; }
-/* The whole card opens the player; the button is its visible, focusable label. */
-.continue-feature:has(.continue-open) { position: relative; cursor: pointer; }
-.continue-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
-
 /* Your mixes: a cover collage with the playlist's own actions. */
 .playlist-tile { display: flex; flex-direction: column; }
 .home-shelf-actions .mix-range { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
@@ -224,10 +216,6 @@
   .continue-art { width: 52px; height: 52px; }
   .continue-text strong { font-size: 17px; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
   .continue-feature .button { grid-column: 1 / -1; }
-  /* The mini player already names the song, so the phone card stays one row and opens the player from a caret. */
-  .continue-feature:has(.continue-open) { grid-template-columns: 52px minmax(0, 1fr) 44px; }
-  .continue-feature .continue-open { grid-column: auto; width: 44px; min-width: 44px; padding: 0; justify-content: center; }
-  .continue-open > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .recap-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .recap-range, .recap-range select { width: 100%; }
   .recap-tiles > div { padding: 10px 12px; }
@@ -262,11 +250,6 @@
 .shelf-card-body .icon-button::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
 .shelf-card:has(.icon-button:not(:disabled)):hover .shelf-art .artwork { filter: brightness(1.08); }
 .home-view .playlist-tile .mix-range select { border-radius: 999px; corner-shape: round; }
-@media (max-width: 600px) {
-  /* The mini player already shows the song in progress, so phones lead Continue listening with what played before. */
-}
-/* The player bar already shows the song in progress, so Recently played leads with what played before. */
-.home-shelf > .continue-feature:has(.continue-open) { display: none; }
 .home-shelf-header p:empty { display: none; }
 .narrow-only { display: none; }
 .queue-scope { margin: 2px 0 0; color: var(--muted); font-size: 13px; }

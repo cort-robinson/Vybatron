@@ -117,7 +117,7 @@ export async function loadCommands(client) {
       try {
         const id = playerActionId(interaction) || '';
         const mutates = /^player:v1:(toggle|skip|back|shuffle|loop|stop-confirm)$/.test(id)
-          || /^queue:v[12]:jump:/.test(id) || /^history:.*:replay:/.test(id)
+          || /^queue:v[123]:jump:/.test(id) || /^history:.*:replay:/.test(id)
           || /^player:v2:favorite:/.test(id) || /^import:v1:confirm:/.test(id);
         if (mutates) await guardedMutation(interaction, handleMessageComponent, componentMutationPolicy(id));
         else await handleMessageComponent(interaction);

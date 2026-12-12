@@ -18,7 +18,7 @@ const selectionFields = {
 const selectionFor = {
   'favorite/play': 'expectedTrackId', 'favorite/remove': 'expectedTrackId',
   replay: 'expectedHistoryId', 'mix/delete': 'expectedMixVersion',
-  'radio/promote': 'expectedTrackId', 'radio/remove': 'expectedTrackId', 'radio/less': 'expectedTrackId',
+  'room/vote': 'expectedTrackId', 'radio/promote': 'expectedTrackId', 'radio/remove': 'expectedTrackId', 'radio/less': 'expectedTrackId',
 };
 // Present only to confirm an import preview; without it the command is the preview.
 const optionalSelectionFor = { 'favorite/import': 'expectedImportId', 'mix/import': 'expectedImportId' };
@@ -51,6 +51,8 @@ const schemas = {
   skipto: { position }, stop: {}, clear: {}, remove: { position }, move: { from: position, to: position },
   shuffle: {}, loop: { mode: required(choice(['off', 'track', 'queue'])) },
   volume: { level: required(integer(0, 100)) }, filter: { preset: required(string(40)) }, voteskip: {},
+  'room/start': { voice: required(snowflake), query: opt(string(200)) },
+  'room/vote': { ballot: required(value => typeof value === 'string' && /^[a-f0-9]{16}$/.test(value)) },
   'radio/on': { track: opt(string(200)) }, 'radio/off': {},
   'radio/promote': { position: required(integer(1, 3)) }, 'radio/remove': { position: required(integer(1, 3)) }, 'radio/less': { position: opt(integer(1, 3)) }, replay: { index: required(integer(1, 100)) },
   'session/resume': {}, 'session/discard': {}, 'session/show': {},
@@ -92,7 +94,7 @@ export function validateCommand(body) {
   }
   for (const [option, rule] of Object.entries(schema)) if (rule.required && !Object.hasOwn(options, option)) throw invalid();
   const conflicting = ['clear', 'remove', 'move', 'shuffle', 'skip', 'skipto', 'back', 'seek', 'playnext', 'replay',
-    'mix/save', 'favorite/add', 'session/resume', 'session/discard'].includes(key);
+    'room/start', 'mix/save', 'favorite/add', 'session/resume', 'session/discard'].includes(key);
   if (conflicting && body.expectedRevision === undefined) throw invalid();
   return { command: body.command, ...(body.subcommand && { subcommand: body.subcommand }),
     options, ...(body.expectedRevision !== undefined && { expectedRevision: body.expectedRevision }),

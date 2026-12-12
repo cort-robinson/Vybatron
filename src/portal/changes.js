@@ -48,6 +48,8 @@ export function createChangeFeed(client, revisions, { scanMs = 250, idleMs = 60_
   const listeners = [];
   const listen = (emitter, event, handler) => { emitter?.on?.(event, handler); listeners.push([emitter, event, handler]); };
   for (const event of PLAYER_EVENTS) listen(client.lavalink, event, player => { if (player?.guildId) queueMicrotask(() => check(player.guildId)); });
+  // A vote updates the room totals without invalidating edits to the queue.
+  listen(client, 'roomVote', publish);
   // Gateway changes that alter listeners, same-voice controls or visibility.
   listen(client, 'voiceStateUpdate', (before, after) => {
     if (before?.channelId !== after?.channelId) publish(after?.guild?.id || before?.guild?.id);

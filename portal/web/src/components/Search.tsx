@@ -38,8 +38,14 @@ function ResultRow({ track, state, detail, enabled, nextEnabled, radioEnabled, b
     </ActionPopover></div></li>;
 }
 
-export function Search({ portal, open, onClose, page = false }: { portal: Portal; open: boolean; onClose: () => void; page?: boolean }) {
-  const query = useSearchDraft(); const setQuery = setSearchDraft;
+export function Search({ portal, open, onClose, page = false, pickOpener }: {
+  portal: Portal; open: boolean; onClose: () => void; page?: boolean; pickOpener?: (query: string) => void;
+}) {
+  // A room opener is one deliberate choice. Keep its draft separate from Add music.
+  const sharedDraft = useSearchDraft();
+  const [opener, setOpener] = useState('');
+  const query = pickOpener ? opener : sharedDraft;
+  const setQuery = pickOpener ? setOpener : setSearchDraft;
   const [tracks, setTracks] = useState<Track[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -104,22 +110,29 @@ export function Search({ portal, open, onClose, page = false }: { portal: Portal
   // A chosen result travels with its query, so playing it here needs no second lookup.
   const add = (next: boolean, value: string, track?: Track) => portal.run({ command: next ? 'playnext' : 'play', options: { query: value } }, next ? 'control' : 'add', track && [track]);
   const explore = (artist: string) => { setQuery(artist); input.current?.focus(); void search(artist); };
-  const enabled = portal.can('add');
+  const enabled = pickOpener ? portal.can('startMix') && !portal.pending.includes('room:start') : portal.can('add');
   const controllable = portal.can('control');
   const radio = (uri: string) => portal.run({ command: 'radio', subcommand: 'on', options: { track: uri } }, 'control');
   // Results say what the shared queue already holds, as Home and My Music do.
   const stateOf = queuedState(portal.snapshot?.session);
-  const row = (track: Track, detail: string, key: string) => <ResultRow key={key} track={track} state={stateOf(track)} detail={detail} enabled={enabled} radioEnabled={portal.target === 'local' ? null : controllable} blockedReason={portal.blockedReason} nextEnabled={controllable} onAdd={track => void add(false, track.uri!, track)} onNext={track => void add(true, track.uri!, track)} onRadio={uri => void radio(uri)} onSave={track => void saveByLink(portal, track.uri)} />;
+  const row = (track: Track, detail: string, key: string) => pickOpener
+    ? <li key={key}><Artwork track={track} /><div className="track-text"><strong dir="auto">{track.title}</strong>
+      <span>{track.author} · {track.isStream ? 'Live' : time(track.durationMs)}</span></div>
+      <button className="button primary add-result" aria-label={`Start with ${track.title}`} disabled={!enabled || !track.uri || track.uri.length > maxLength}
+        onClick={() => pickOpener(track.uri!)}>Start</button></li>
+    : <ResultRow key={key} track={track} state={stateOf(track)} detail={detail} enabled={enabled} radioEnabled={portal.target === 'local' ? null : controllable} blockedReason={portal.blockedReason} nextEnabled={controllable} onAdd={track => void add(false, track.uri!, track)} onNext={track => void add(true, track.uri!, track)} onRadio={uri => void radio(uri)} onSave={track => void saveByLink(portal, track.uri)} />;
   const stale = searching || (!!lastQuery && lastQuery !== typed);
   if (!open) return null;
   // A pasted link is added as-is, so its actions lead; for words, the best-match shortcut follows the results.
   const fallback = !isLink(typed) && !!tracks?.length;
-  const direct = fallback
+  const direct = pickOpener ? isLink(typed) && <div className="import-actions">
+    <button className="button primary" disabled={!enabled || typed.length > maxLength} onClick={() => pickOpener(typed)}>Start with this link</button>
+  </div> : fallback
     ? <div className="import-actions quiet"><span>Not the right one?</span><button className="text-button" disabled={!enabled || !typed} onClick={() => void add(false, typed)}><SparkleIcon size={17} />Queue an automatic match for “{typed}”</button></div>
     : <div className="import-actions"><span>{isLink(typed) ? <><LinkIcon size={18} />Add this link</> : <><SparkleIcon size={17} />Add “{typed}” as typed</>}</span><button className="text-button" disabled={!controllable || !typed} title={!controllable ? portal.blockedReason : undefined} onClick={() => void add(true, typed)}><ArrowBendUpRightIcon size={17} />Play next</button><button className="text-button" disabled={!enabled || !typed} onClick={() => void add(false, typed)}><PlusIcon size={17} />Add to queue</button></div>;
   const body = <>
     <form onSubmit={event => { event.preventDefault(); void search(); }} className="search-form" role="search"><label className="search-field"><MagnifyingGlassIcon size={22} /><span className="sr-only">Music search</span><input ref={input} enterKeyHint="search" type="search" aria-label="Music search" aria-describedby="search-hint" value={query} maxLength={maxLength} onChange={event => setQuery(event.target.value)} placeholder="Song, artist or link…" autoComplete="off" spellCheck={false} />{query && <button type="button" className="search-clear" aria-label="Clear search" title="Clear search" onClick={() => { setQuery(''); input.current?.focus(); }}><XIcon size={18} /></button>}</label>
-      <button type="submit" className="search-submit button secondary" title="Search" disabled={searching || !typed || portal.connection !== 'live'}>{searching ? <span className="spinner" /> : 'Search'}</button></form>{portal.snapshot?.guild && <p className="search-destination">{portal.target === 'local' ? 'Adds to the queue on this device' : `Adds to ${portal.snapshot.guild.name}’s shared queue`}</p>}
+      <button type="submit" className="search-submit button secondary" title="Search" disabled={searching || !typed || portal.connection !== 'live'}>{searching ? <span className="spinner" /> : 'Search'}</button></form>{portal.snapshot?.guild && <p className="search-destination">{pickOpener ? `Choose one song for ${session?.viewerVoice?.name}. Autoplay will follow your requests.` : portal.target === 'local' ? 'Adds to the queue on this device' : `Adds to ${portal.snapshot.guild.name}’s shared queue`}</p>}
     <p id="search-hint" className="sr-only">Results update as you type. Links load when you choose Search or add them directly.</p>
     {!portal.can('add') && <p className="permission-note">{portal.blockedReason}</p>}
     {typed && isLink(typed) && direct}
@@ -141,5 +154,5 @@ export function Search({ portal, open, onClose, page = false }: { portal: Portal
     </>}
   </>;
   // On a phone, Search is a page in the bottom navigation; on desktop it opens over the current page.
-  return page ? <div className="search-page">{body}</div> : <Dialog title="Add music" onClose={onClose} className="search-dialog" initialFocusRef={input}>{body}</Dialog>;
+  return page ? <div className="search-page">{body}</div> : <Dialog title={pickOpener ? 'Choose a starting song' : 'Add music'} onClose={onClose} className="search-dialog" initialFocusRef={input}>{body}</Dialog>;
 }

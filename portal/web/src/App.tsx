@@ -43,6 +43,7 @@ const phoneLayout = () => matchMedia('(max-width: 1023px)').matches;
 export function App() {
   const portal = useListening(usePortal());
   const [surface, setSurface] = useState<Surface>('home');
+  const [queueMine, setQueueMine] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [ambient, changeAmbient] = useState<AmbientMode>(initialAmbient);
@@ -134,7 +135,8 @@ export function App() {
   const order = (value: Surface) => value === 'settings' ? surfaces.length : surfaces.findIndex(item => item.id === value);
   // Leaving the sleeve folds the cover back into the deck; otherwise the view slides along the nav.
   // Handlers handed to memoized views keep one identity and act on the latest state.
-  const navigate = useEvent((value: Surface, back = false) => {
+  const navigate = useEvent((value: Surface, back = false, mine: boolean = false) => {
+    if (value === 'session') setQueueMine(mine);
     if (tvHomeShown) { tvViews.current = []; setTvHome(false); setSurface(value); return; }
     if (value === surface && !expanded) return;
     if (tv && !back) tvViews.current.push(surface);
@@ -145,6 +147,7 @@ export function App() {
   const showTvHome = useEvent(() => { tvViews.current = []; setTvHome(true); });
   const toggleExpanded = useEvent((value: boolean, settle?: () => void) => { if (tv && value) { settle?.(); setExpanded(false); showTvHome(); return; } if (value === expanded) { settle?.(); return; } transition(value ? 'expand' : 'collapse', () => { settle?.(); setExpanded(value); }); });
   const openPlayer = useEvent(() => toggleExpanded(true));
+  const openQueue = useEvent((mine: boolean) => navigate('session', false, mine));
   // Search opens as a page on a phone and as a dialog on desktop, and keeps that form if the window
   // is resized. With the Search page already showing, the top-bar search goes to its field.
   const openSearch = useEvent(() => {
@@ -207,9 +210,9 @@ export function App() {
   const noGuilds = !bootstrap!.guilds.length;
   const inviteUrl = bootstrap!.inviteUrl;
   const heading = surface === 'home' ? 'Home' : surface === 'search' ? 'Search' : surface === 'session' ? portal.target === 'local' ? 'Your Queue' : 'Shared Queue' : surface === 'music' ? 'My Music' : surface === 'settings' ? 'Settings' : 'Your Server';
-  const room = snapshot?.session.voiceChannel; const listening = snapshot?.session.listeners.length || 0;
+  const room = snapshot?.session.voiceChannel; const listening = room ? snapshot?.session.listeners.length || 0 : 0;
   // Voice room and listeners live once, in the server header; tabs name each page's sections.
-  const place = portal.target === 'local' ? portal.playingOn ? `On ${portal.playingOn}` : 'On this device' : room ? room.name : snapshot?.savedSession.voiceChannel ? `Saved in ${snapshot.savedSession.voiceChannel.name}` : 'Join a voice channel';
+  const place = portal.target === 'local' ? portal.playingOn ? `On ${portal.playingOn}` : 'On this device' : room ? room.name : snapshot?.savedSession.voiceChannel ? `Saved in ${snapshot.savedSession.voiceChannel.name}` : snapshot?.session.viewerVoice?.name || 'Join a voice channel';
   return <div data-surface={surface} className={`app-shell ${expanded ? 'player-open' : ''} ${motion ? 'motion-live' : ''} ${connection !== 'live' ? 'has-connection-notice' : ''} ${tvHomeShown ? 'tv-home-open' : ''}`}>{background}{!tvHomeShown && <a href="#main-content" className="skip-link" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus(); }}>Skip to content</a>}
     <Sidebar inert={tvHomeShown} bootstrap={bootstrap!} guildId={portal.guildId} iconUrl={snapshot?.guild.iconUrl || bootstrap!.guilds.find(g => g.id === portal.guildId)?.iconUrl} status={snapshot?.session.status || 'idle'}
       statusText={`${statusLabel(snapshot)} · ${place}`} listening={listening} listeners={snapshot?.session.voiceChannel ? snapshot.session.listeners : null} surface={surface}
@@ -218,10 +221,10 @@ export function App() {
     <div className="portal-main" inert={tvHomeShown}><header className={`topbar ${expanded ? 'sleeve-topbar' : ''}`} data-tv-region><div className="page-title"><h1 hidden={expanded}>{heading}</h1>{expanded && <button type="button" className="text-button sleeve-back" tabIndex={-1} aria-hidden="true" onClick={() => toggleExpanded(false)}><CaretDownIcon size={20} />Close player</button>}</div><div className="topbar-actions">{/* One control opens search: the field shows what you'd type and carries the Add music label. */}<button type="button" className={`header-search ${addBlocked ? 'blocked' : ''}`} aria-label="Add music" title={addBlocked ? portal.blockedReason : undefined} disabled={noGuilds} onClick={openSearch}><MagnifyingGlassIcon size={21} /><span><SearchDraft placeholder="Search songs, artists, or paste a link..." quiet={surface === 'server' || surface === 'settings'} /></span><span className="header-search-add" aria-hidden="true"><PlusIcon size={18} weight="bold" />Add music</span></button></div></header>
       {!noGuilds && connection !== 'live' && <div className={`connection-banner ${connection === 'offline' ? 'offline' : ''}`} role="status">{connection === 'offline' ? <WifiSlashIcon size={21} /> : <span className="spinner" />}<div><strong>{connection === 'offline' ? 'Live updates paused' : 'Getting fresh state'}</strong><span>{connection === 'offline' ? portal.connectionError || 'Reconnect before making changes. Discord playback continues.' : 'Controls return once the current session is verified.'}</span></div>{connection === 'offline' && <button className="text-button" onClick={portal.reconnect}><ArrowClockwiseIcon size={18} />Reconnect</button>}</div>}
       <main id="main-content" tabIndex={-1} className={expanded ? 'main-surface expanded-main' : 'main-surface page-content'}>{expanded && <h1 className="sr-only">Now playing</h1>}<div className="surface-stage" hidden={expanded} data-tv-region="content"><Held held={expanded}>{noGuilds ? <Empty title="No listening spaces available" description={inviteUrl ? 'Vybatron isn’t in any of your servers yet. Add it to a server you manage, then refresh.' : 'Sign in with an account that belongs to a server where Vybatron is installed. Vybatron is private, so ask its owner to add it to yours.'} action={<div className="empty-actions">{inviteUrl && <a className="button primary" href={inviteUrl} target="_blank" rel="noopener noreferrer"><DiscordLogoIcon size={18} weight="fill" />Add to a server</a>}<button className="button secondary" onClick={() => void portal.loadBootstrap()}><ArrowClockwiseIcon size={18} />Refresh access</button></div>} /> : !snapshot ? connection === 'offline' ? <ErrorState message={portal.connectionError} retry={portal.reconnect} /> : <Loading /> : <>
-        {surface === 'session' && <><Recovery portal={portal} />{snapshot.session.reason && <div className="permission-note"><WarningCircleIcon size={20} /><span>{snapshot.session.reason}</span></div>}<Queue portal={portal} onAdd={openSearch} onOpenPlayer={openPlayer} /></>}
+        {surface === 'session' && <><Recovery portal={portal} />{snapshot.session.reason && <div className="permission-note"><WarningCircleIcon size={20} /><span>{snapshot.session.reason}</span></div>}<Queue portal={portal} initialMine={queueMine} onAdd={openSearch} onOpenPlayer={openPlayer} /></>}
         {/* The sleeve hides the selected page without rebuilding its shelves when it closes, and
             neither it nor a page in the background re-renders until it shows again. */}
-        <Held held={surface !== 'home'}><Home portal={portal} active={surface === 'home'} onOpenPlayer={openPlayer} /></Held>
+        <Held held={surface !== 'home'}><Home portal={portal} active={surface === 'home'} openQueue={openQueue} /></Held>
         <Held held={surface !== 'music'}><LibraryView portal={portal} active={surface === 'music'} /></Held>
         {surface === 'search' && <Search portal={portal} page open onClose={() => navigate('home')} />}
         {/* Phones hide the top bar, and Server and Settings have no tab of their own, so they name themselves. */}

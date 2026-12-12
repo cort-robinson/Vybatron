@@ -1,5 +1,5 @@
 import { Children, createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, CaretRightIcon, CaretUpIcon, CheckIcon, PlayIcon, PlusIcon, ShuffleIcon, WarningCircleIcon } from '../icons';
+import { ArrowClockwiseIcon, ArrowCounterClockwiseIcon, CaretRightIcon, CheckIcon, PlayIcon, PlusIcon, ShuffleIcon, WarningCircleIcon } from '../icons';
 import type { Portal } from '../usePortal';
 import type { AutoPlaylist, Capability, Command, GuildSnapshot, Library, RecapWindow, Stats, StatsWindow, Track } from '../types';
 import { api, errorMessage } from '../api';
@@ -7,6 +7,7 @@ import { clearReads, loadRead, statsRead, useRead } from '../reads';
 import { date, time, totalTime } from '../format';
 import { Artwork, Confirm, Dialog, IconButton, Loading } from './ui';
 import { dragScroll } from '../dragScroll';
+import { RoomHome } from './Room';
 import { ListeningRecap } from './Recap';
 import { useEvent } from '../stable';
 import './home.css';
@@ -43,7 +44,7 @@ function playlistCommand(list: AutoPlaylist, statsWindow: StatsWindow, shuffle: 
 // portal state; stats are read on their own (started with the server, shared with
 // Server favorites), so the Home tab never holds up the player and returning to it
 // shows what it had at once.
-export function Home({ portal, active, onOpenPlayer }: { portal: Portal; active: boolean; onOpenPlayer: () => void }) {
+export function Home({ portal, active, openQueue }: { portal: Portal; active: boolean; openQueue: (mine: boolean) => void }) {
   const { guildId, snapshot, library, run, can, blockedReason, bootstrap, notify } = portal;
   const [statsWindow, setWindow] = useState<StatsWindow>('30d');
   const [confirmClear, setConfirmClear] = useState(false);
@@ -77,13 +78,13 @@ export function Home({ portal, active, onOpenPlayer }: { portal: Portal; active:
 
   // With a song or two of history, Home leads with the server's favorites and keeps Recently played lower.
   const shortHistory = (library?.history?.length || 0) <= 2 && !(snapshot?.savedSession?.exists && !session?.current);
-  const continueListening = <ContinueListening current={session?.current || null} paused={session?.status === 'paused'} where={portal.target === 'local' ? ' on this device' : session?.voiceChannel ? ` in ${session.voiceChannel.name}` : ''}
-      upNext={session?.queue.length || 0} saved={snapshot?.savedSession} history={library?.history} canResume={can('resume')} busy={portal.pending.includes('session:resume')}
-      onResume={resume} onOpenPlayer={onOpenPlayer} add={add} disabled={!addable} title={disabledTitle} />;
+  const continueListening = <ContinueListening saved={session?.current ? undefined : snapshot?.savedSession} history={library?.history} canResume={can('resume')} busy={portal.pending.includes('session:resume')}
+      onResume={resume} add={add} disabled={!addable} title={disabledTitle} />;
 
   return <QueueState.Provider value={queueState}><div className="home-view">
     {/* Offline, the connection banner above already explains why controls wait. */}
     {ready && !can('add') && portal.connection === 'live' && <div className="permission-note"><WarningCircleIcon size={20} aria-hidden="true" /><span>{blockedReason} You can still browse; Play, Shuffle and Add unlock once you can add music.</span></div>}
+    <RoomHome portal={portal} openQueue={openQueue} />
     {!shortHistory && continueListening}
     <StatsShelves stats={stats} playing={session?.current ? trackKey(session.current) : ''} queued={(session?.queue || []).map(trackKey).join('\n')} error={error} statsWindow={statsWindow} onWindow={setWindow} hasFavorites={!!library?.favorites.length} disabled={!addable} title={disabledTitle} run={act} add={add} retry={retry} />
     {shortHistory && continueListening}
@@ -151,19 +152,14 @@ const StatsShelves = memo(function StatsShelves({ stats, playing, queued, error,
 });
 
 // Renders again when the song, saved session or history changes, not when only the position moves.
-const ContinueListening = memo(function ContinueListening({ current, paused, where, upNext, saved, history, canResume, busy, onResume, onOpenPlayer, add, disabled, title }: {
-  current: Track | null; paused: boolean; where: string; upNext: number; saved?: GuildSnapshot['savedSession']; history?: Library['history']; canResume: boolean; busy: boolean;
-  onResume: () => void; onOpenPlayer: () => void; add: (track: Track) => void; disabled: boolean; title?: string;
+const ContinueListening = memo(function ContinueListening({ saved, history, canResume, busy, onResume, add, disabled, title }: {
+  saved?: GuildSnapshot['savedSession']; history?: Library['history']; canResume: boolean; busy: boolean;
+  onResume: () => void; add: (track: Track) => void; disabled: boolean; title?: string;
 }) {
   const seen = new Set<string>();
   const recent = (history || []).filter(entry => !seen.has(entry.track.id) && seen.add(entry.track.id)).slice(0, 12);
-  const resumable = !current && saved?.exists;
-  const feature = current ? <div className="continue-feature">
-    <Artwork track={current} className="continue-art" />
-    <div className="continue-text"><span className="continue-state">{paused ? 'Paused' : 'Playing now'}{where}</span>
-      <strong dir="auto" title={current.title}>{current.title}</strong><span dir="auto">{current.author}{upNext ? ` · ${upNext} up next` : ''}</span></div>
-    <button type="button" className="button secondary continue-open" onClick={onOpenPlayer}><CaretUpIcon size={18} weight="bold" /><span>View now playing</span></button>
-  </div> : resumable && saved ? <div className="continue-feature">
+  const resumable = saved?.exists;
+  const feature = saved?.exists ? <div className="continue-feature">
     <span className="continue-art continue-art-saved" aria-hidden="true"><ArrowCounterClockwiseIcon size={30} /></span>
     <div className="continue-text"><span className="continue-state">Saved session</span>
       <strong>Pick up where you left off</strong>
@@ -172,7 +168,7 @@ const ContinueListening = memo(function ContinueListening({ current, paused, whe
     <button type="button" className="button primary" disabled={!canResume || busy} onClick={onResume}><PlayIcon size={18} weight="fill" />Resume session</button>
   </div> : null;
   return <Shelf id="continue" title="Recently played" detail=""
-    lead={resumable ? feature : null}
+    lead={feature}
     empty={!recent.length && !resumable && (history ? 'Nothing to pick up yet. Songs played in voice channels you can see show up here, and a saved session appears when one is waiting.' : 'Loading your recent songs…')}>
     {recent.map(entry => <TrackCard key={entry.id} track={entry.track} meta={`Played ${date(entry.playedAt).split(',')[0]}`} disabled={disabled || !entry.track.uri} title={title} onAdd={() => add(entry.track)} />)}
   </Shelf>;

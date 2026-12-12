@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, errorMessage, publicUrl } from './api';
+import { positionAt } from './timing';
 import { timestamp } from './format';
 import type { Capability, Command, GuildSnapshot, Track } from './types';
 import type { RemotePortal } from './usePortal';
@@ -1116,8 +1117,7 @@ export function useListening(remote: RemotePortal): Portal {
   const moveHere = useCallback(async (stop: boolean) => {
     const live = latest.current; const session = live.snapshot?.session; const me = core.identity();
     if (!session?.current || !me) { setChoice('local'); return true; }
-    const elapsed = session.status === 'playing' ? Math.max(0, Date.now() - live.receivedAt) : 0;
-    const at = Math.min(session.positionMs + elapsed, session.durationMs || Infinity);
+    const at = positionAt(session, live.receivedAt, Date.now());
     if (stop && !await live.run({ command: 'stop' }, 'control')) return false;
     setChoice('local');
     // The Discord session becomes the player's: its songs replace what's next, then this device plays them.
@@ -1177,14 +1177,14 @@ export function useListening(remote: RemotePortal): Portal {
       session: { ...base.session, status, voiceChannel: null, textChannel: null, current, queue: (player?.queue ?? []).map(item => asTrack(item.track)), hasPrevious: !!player?.history.length,
         positionMs: mine ? deck.positionMs : player?.playhead.positionMs ?? 0, starting: mine ? deck.status === 'playing' && deck.waiting : !!player?.playhead.waiting,
         durationMs: mine ? deck.durationMs : entry?.track.durationMs ?? 0, suggestions: [], volume: owner ? deck.volume : player?.volume ?? 100, repeat: owner ? deck.repeat : player?.repeat ?? 'off',
-        radio: false, autoplay: 'off', fairQueue: false, listeners: [], canAdd: true, canControl: true, canVote: false, reason: null },
+        radio: false, autoplay: 'off', fairQueue: false, playbackRate: 1, ballot: null, canStartMix: false, listeners: [], canAdd: true, canControl: true, canVote: false, reason: null },
       savedSession: { ...base.savedSession, exists: false, canResume: false },
     };
   }, [local, base, player, owner, deck, active, streaming, revision]);
   const can = useCallback((capability: Capability) => {
     if (!local) return remote.can(capability);
     if (capability === 'add' || capability === 'control') return !!remote.snapshot;
-    return capability === 'vote' || capability === 'resume' ? false : remote.can(capability);
+    return capability === 'startMix' || capability === 'vote' || capability === 'resume' ? false : remote.can(capability);
   }, [local, remote.can, remote.snapshot]);
   // Each live frame is new JSON; its unchanged songs, listeners and settings keep their identity.
   const shown = useShared(local ? snapshot : base);

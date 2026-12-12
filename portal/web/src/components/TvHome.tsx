@@ -124,7 +124,7 @@ export function TvHome({ portal, palette, skin, place, onBrowse, onAdd }: { port
             <button type="button" className="button secondary tv-action" onClick={onBrowse}><SquaresFourIcon size={22} />Browse</button>
           </div>
         </div>
-        {skin === 'wall' && <QueueFilmstrip tracks={session?.queue ?? []} onOpen={() => setQueueOpen(true)} />}
+        {skin === 'wall' && <QueueFilmstrip session={session} onOpen={() => setQueueOpen(true)} />}
       </div>
     </div>
     {queueOpen && <Dialog title="Up next" className="tv-queue" onClose={() => setQueueOpen(false)}><Queue portal={portal} compact onAdd={() => { setQueueOpen(false); onAdd(); }} /></Dialog>}

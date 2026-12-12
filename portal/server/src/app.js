@@ -343,7 +343,7 @@ export async function createPortalServer(config, testOptions = {}) {
       if (!quiet || !snapshot.ordering || typeof snapshot.ordering !== 'object') return await write(snapshotFrame(snapshot, guildId, limits), true);
       const fingerprint = viewFingerprint(snapshot);
       const { positionMs, status } = snapshot.session;
-      const expected = baseline && baseline.positionMs + (baseline.playing ? now() - baseline.at : 0);
+      const expected = baseline && baseline.positionMs + (baseline.playing ? (now() - baseline.at) * (snapshot.session.playbackRate ?? 1) : 0);
       if (baseline?.fingerprint === fingerprint && Math.abs(positionMs - expected) <= limits.positionDriftMs) {
         return await write(`event:unchanged\ndata:${JSON.stringify({ revision: snapshot.revision, ordering: snapshot.ordering })}\n\n`, true);
       }

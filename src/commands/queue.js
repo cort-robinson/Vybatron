@@ -1,5 +1,6 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
-import { buildQueuePayload, ephemeralText } from '../utils/messages.js';
+import { privateQueuePayload } from '../utils/player-controller.js';
+import { idleMusicPayload } from '../utils/messages.js';
 import { requireSessionVisibility } from '../utils/guards.js';
 
 export const data = new SlashCommandBuilder()
@@ -11,7 +12,7 @@ export async function execute(interaction) {
   if (!await requireSessionVisibility(interaction, player)) return;
   const current = player?.queue?.current;
   if (!player || (!current && player.queue.tracks.length === 0)) {
-    return interaction.reply(ephemeralText('Queue is empty. Add something with /play.'));
+    return interaction.reply(idleMusicPayload('Queue is empty.'));
   }
-  return interaction.reply({ ...buildQueuePayload(player, 0, interaction.user.id), flags: MessageFlags.Ephemeral });
+  return interaction.reply({ ...privateQueuePayload(interaction.client, player, 0, interaction.user.id), flags: MessageFlags.Ephemeral });
 }

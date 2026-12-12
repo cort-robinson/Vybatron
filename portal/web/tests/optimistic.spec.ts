@@ -5,6 +5,18 @@ import { fixtureState } from './fixtures';
 const verified = () => fixtureState().snapshot;
 const ids = (snapshot: ReturnType<typeof verified>) => snapshot.session.queue.map(track => track.title);
 
+test('changing speed applies from the tap and respects newer server positions', () => {
+  const base = verified();
+  base.session.playbackRate = 1.5;
+  const slow = createIntent(1, { command: 'filter', options: { preset: 'slow' } }, base, base, 1000, 11000)!;
+  const view = applyIntents(base, 1000, [slow]);
+  expect(displayedPosition(view.snapshot, view.receivedAt, 13000)).toBe(base.session.positionMs + 15000 + 1700);
+  const seek = structuredClone(base);
+  seek.session.positionMs = 5000;
+  const update = applyIntents(seek, 14000, [slow]);
+  expect(displayedPosition(update.snapshot, update.receivedAt, 15000)).toBe(5850);
+});
+
 test('set-state controls predict immediately, carry no revision and skip no-ops', () => {
   const base = verified(); const now = 10_000;
   const pause = createIntent(1, { command: 'pause', expectedRevision: base.revision }, base, base, now - 2000, now)!;

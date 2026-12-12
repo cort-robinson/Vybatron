@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { plainText } from '../utils/presentation.js';
+import { plainText, playbackRate, playingPosition } from '../utils/presentation.js';
 import { catalogUrl, LIBRARY_LIMITS, validId } from '../utils/library.js';
 import { savedSession, usableSession } from '../utils/sessions.js';
 import { AUDIO_PRESETS, getAudioPreset } from '../utils/filters.js';
-import { autoplayActive, autoplayMode, isAutoplayTrack, radioState, suggestions } from '../utils/radio.js';
+import { ballotSnapshot, autoplayActive, autoplayMode, isAutoplayTrack, radioState, suggestions } from '../utils/radio.js';
 import { isPlaybackRecovering } from '../playback-recovery.js';
 import { controllerSessionStatus } from '../utils/player-controller.js';
-import { SESSION_STATUS } from '../utils/session-status.js';
+import { botCanJoin } from '../utils/guards.js';
+import { SESSION_STATUS, sessionHasMusic } from '../utils/session-status.js';
 import { seekRevision } from '../utils/operations.js';
 import { sleepTimer } from '../utils/sleep-timer.js';
 import { actorVoiceId, djAccess, visible, visibleHistory, visibleSession, writable, TEXT_TYPES, VOICE_TYPES } from './policy.js';
@@ -63,12 +64,6 @@ export function guildProjection(context) { return { id: context.guild.id, name: 
 // A fresh song's place holds still until Lavalink reports it moving, so a page never runs ahead of the audio.
 const opening = new WeakSet();
 const OPENING_POLL_MS = 250; const OPENING_LIMIT_MS = 10_000;
-// lavalink-client advances a playing position at 1x between Lavalink's updates; a speed preset
-// (Nightcore, Slow) plays the song's own time faster or slower than the clock.
-function playingPosition(player) {
-  const timescale = player.filterManager?.data?.timescale; const speed = (Number(timescale?.speed) || 1) * (Number(timescale?.rate) || 1);
-  return player.lastPositionChange && Number.isFinite(player.lastPosition) ? player.lastPosition + (Date.now() - player.lastPositionChange) * speed : player.position;
-}
 function trackPosition(player, current, advancing) {
   return current ? boundedNumber(advancing ? playingPosition(player) : player.lastPosition ?? player.position,
     0, boundedNumber(current.info?.duration) || Number.MAX_SAFE_INTEGER) : 0;
@@ -178,7 +173,7 @@ export function snapshotProjection(client, context, revision, ordering) {
   const settings = client.library.settings(id);
   const voice = context.channels.get(actorVoiceId(context.member));
   const sameVoice = Boolean(context.member && voice && VOICE_TYPES.has(voice.type) && visible(context, voice) && (!player?.voiceChannelId || player.voiceChannelId === voice.id));
-  const botVoiceAccess = voice && voice.joinable !== false && voice.speakable !== false;
+  const botVoiceAccess = botCanJoin(voice, player, client.user) && voice.speakable !== false;
   const musicChannel = context.channels.get(settings.musicTextChannelId);
   const canAdd = Boolean(allowed && sameVoice && botVoiceAccess && (player || (writable(context, musicChannel) && visible(context, musicChannel))));
   const preset = getAudioPreset(player);
@@ -186,9 +181,12 @@ export function snapshotProjection(client, context, revision, ordering) {
   // One session status for Discord and the portal (src/utils/session-status.js).
   const shown = player ? controllerSessionStatus(player) : null;
   const status = !allowed || !player ? 'idle' : shown === SESSION_STATUS.RECOVERING ? 'recovering' : shown === SESSION_STATUS.UNAVAILABLE || player.node?.connected === false ? 'unavailable' : !current ? 'idle' : player.paused ? 'paused' : 'playing';
+  const canVote = Boolean(allowed && sameVoice && current);
+  const ballot = canVote && ['playing', 'paused'].includes(status) ? ballotSnapshot(player, client, context.user.id) : null;
+  const canStartMix = canAdd && status === 'idle' && !savedVisible && !sessionHasMusic(player) && djAccess(context, client);
   const starting = status === 'playing' && opening.has(current);
   const listeners = allowed ? [...(context.channels.get(player?.voiceChannelId)?.members?.values() || [])].filter(member => !member.user.bot).slice(0, 100).map(member => actorProjection({ ...member.user, id: member.id, displayName: member.displayName, avatarUrl: member.user.displayAvatarURL?.() })).filter(Boolean) : [];
-  const reason = !allowed ? 'The listening channel is not visible to you.' : !context.member ? 'Join this server to control playback.' : !sameVoice ? 'Join the listening voice channel to control playback.' : !player && !canAdd ? 'An administrator must configure a visible music text channel.' : !djAccess(context, client) ? 'Playback controls require the DJ role.' : null;
+  const reason = !allowed ? 'The listening channel is not visible to you.' : !context.member ? 'Join this server to control playback.' : !sameVoice ? 'Join the listening voice channel to control playback.' : !botVoiceAccess ? 'Vybatron needs room to join and permission to connect and speak in voice.' : !player && !canAdd ? 'An administrator must configure a visible music text channel.' : !djAccess(context, client) ? 'Playback controls require the DJ role.' : null;
   const configuration = configurationProjection(context);
   return { guild: guildProjection(context), revision, ...(ordering ? { ordering } : {}),
     session: { status, voiceChannel: allowed ? channelProjection(context.channels.get(player?.voiceChannelId)) : null, textChannel: allowed ? channelProjection(context.channels.get(player?.textChannelId)) : null,
@@ -196,13 +194,15 @@ export function snapshotProjection(client, context, revision, ordering) {
       suggestions: allowed && player ? suggestionProjection(player) : [],
       // Back returns to an earlier track of this session when one exists.
       hasPrevious: Boolean(allowed && player?.queue?.previous?.length),
+      playbackRate: current ? playbackRate(player) : 1,
       positionMs: trackPosition(player, current, status === 'playing' && !starting),
       // A song still loading: its position holds until the audio moves.
       starting, durationMs: current ? boundedNumber(current.info?.duration) : 0, volume: allowed ? boundedNumber(player?.volume, settings.volume, 100) : 100,
       filter: allowed ? FILTERS.find(filter => filter.label === preset.label)?.id || 'custom' : 'off', repeat: allowed && ['off', 'track', 'queue'].includes(player?.repeatMode) ? player.repeatMode : 'off',
       radio: allowed && Boolean(player && autoplayActive(client, player)), autoplay: autoplayMode(client, id), fairQueue: allowed && settings.fairQueue, listeners,
       sleep: allowed ? sleepTimer(player) : null,
-      canAdd, canControl: Boolean(allowed && player && sameVoice && djAccess(context, client)), canVote: Boolean(allowed && current && sameVoice), reason,
+      ballot: ballot && { id: ballot.id, choices: ballot.choices.map(({ track, votes, selected }) => ({ trackId: publicTrackId(track), votes, selected })) },
+      canAdd, canStartMix, canControl: Boolean(allowed && player && sameVoice && djAccess(context, client)), canVote, reason,
       // The viewer's own voice channel here, so a client can offer to move its music in.
       viewerVoice: context.member && voice && VOICE_TYPES.has(voice.type) && visible(context, voice) ? channelProjection(voice) : null },
     savedSession: { exists: Boolean(savedVisible), savedAt: savedVisible ? saved.savedAt : null, positionMs: savedVisible ? saved.position : 0, paused: savedVisible ? saved.paused : false,

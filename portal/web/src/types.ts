@@ -40,8 +40,13 @@ export interface GuildSnapshot {
     current: Track | null; queue: Track[]; positionMs: number; durationMs: number;
     // A song still loading: its position holds until the audio moves. Older bots omit it.
     starting?: boolean;
+    // Song time per second of playback. An unknown custom rate has no reliable ETA.
+    playbackRate?: number | null;
     // Autoplay picks waiting after the queue (suggested: true). Not part of the queue.
     suggestions: Track[];
+    // Only listeners in voice see the current ballot. No voter identities.
+    ballot?: { id: string; choices: { trackId: string; votes: number; selected: boolean }[] } | null;
+    canStartMix?: boolean;
     // An earlier track of this session that Back can return to; older bots omit it.
     hasPrevious?: boolean;
     volume: number; filter: string; repeat: 'off' | 'track' | 'queue';
@@ -122,5 +127,5 @@ export interface ImportPreview {
 }
 export interface CommandResult { ok: true; message: string; snapshot: GuildSnapshot; preview?: ImportPreview }
 export type Connection = 'connecting' | 'refreshing' | 'live' | 'offline';
-export type Capability = 'add' | 'control' | 'vote' | 'library' | 'admin' | 'resume';
+export type Capability = 'startMix' | 'add' | 'control' | 'vote' | 'library' | 'admin' | 'resume';
 export type Surface = 'home' | 'search' | 'session' | 'music' | 'server' | 'settings';

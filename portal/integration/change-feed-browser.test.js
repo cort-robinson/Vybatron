@@ -11,6 +11,8 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createPortalServer } from '../server/src/app.js';
 import { loadConfig } from '../server/src/config.js';
+import { handleMessageComponent } from '../../src/utils/components.js';
+import { track } from '../../tests/fixtures.js';
 import { portalFixture } from '../../tests/portal-fixtures.js';
 import { cssScene } from './css-scene.mjs';
 
@@ -23,8 +25,7 @@ async function freePort() {
   await new Promise(resolve => server.close(resolve)); return port;
 }
 
-test('Discord-side playback, queue and voice changes reach the browser through the change feed', { timeout: 60_000 }, async t => {
-  const bot = await portalFixture(t);
+async function listeningPage(t, bot) {
   for (const user of bot.users.values()) user.displayAvatarURL = () => null;
   let app; let browser;
   const origin = `http://127.0.0.1:${await freePort()}`;
@@ -63,8 +64,15 @@ test('Discord-side playback, queue and voice changes reach the browser through t
   browser = await chromium.launch({ channel: process.env.CI ? undefined : 'chrome' });
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })).newPage(); await page.addInitScript(cssScene);
   const errors = []; page.on('pageerror', error => errors.push(error.message));
+  await page.route('https://**/*', route => route.abort());
   await page.goto(origin);
   await page.getByRole('link', { name: /Continue with Discord/ }).click();
+  return { page, posts, errors };
+}
+
+test('Discord-side playback, queue and voice changes reach the browser through the change feed', { timeout: 60_000 }, async t => {
+  const bot = await portalFixture(t);
+  const { page, posts, errors } = await listeningPage(t, bot);
   await expect(page.getByRole('button', { name: 'Pause playback' })).toBeEnabled();
   // Home is the landing view; the shared queue lives under Session.
   await page.getByRole('button', { name: 'Queue', exact: true }).click();
@@ -91,5 +99,41 @@ test('Discord-side playback, queue and voice changes reach the browser through t
   t.diagnostic(`change feed to browser (ms): ${JSON.stringify(timings)}`);
   for (const [label, ms] of Object.entries(timings)) assert.ok(ms < 2_000, `${label} took ${ms} ms with a one-minute poll`);
   assert.deepEqual(posts, [], 'Observing Discord changes never sends a command');
+  assert.deepEqual(errors, []);
+});
+
+test('a room starts in the portal and the same listener changes their ballot in Discord', { timeout: 60_000 }, async t => {
+  const bot = await portalFixture(t, { idle: true, search: async query => query.includes('&list=RD')
+    ? { loadType: 'playlist', tracks: ['pick0000001', 'pick0000002', 'pick0000003'].map(id => track(id)) }
+    : { loadType: 'track', tracks: [track('openingsong')] } });
+  bot.client.user = bot.me.user;
+  const { page, posts, errors } = await listeningPage(t, bot);
+  await page.getByRole('button', { name: 'Start room mix' }).click();
+  const picker = page.getByRole('dialog', { name: 'Choose a starting song' });
+  await picker.getByRole('searchbox').fill('https://www.youtube.com/watch?v=openingsong');
+  await picker.getByRole('button', { name: 'Start with this link' }).click();
+  await expect(picker).toBeHidden();
+  const choices = page.locator('.ballot-choice');
+  await expect(choices).toHaveCount(3);
+  await choices.first().click();
+  await expect(choices.first()).toHaveAttribute('aria-pressed', 'true');
+  const revision = (await bot.request()).body.revision;
+  // Real component handlers in the same bot, with no page post or reload.
+  let payload;
+  const component = async (customId, value) => handleMessageComponent({
+    client: bot.client, guild: bot.guild, guildId: bot.guild.id, member: bot.members.get('200'), user: bot.users.get('200'),
+    customId, values: [value], isButton: () => !value, isStringSelectMenu: () => !!value,
+    reply(body) { payload = body; }, update(body) { payload = body; },
+  });
+  await component('player:v1:vote');
+  const menu = payload.components[0].toJSON().components[0];
+  assert.equal(menu.options[0].default, true);
+  await component(menu.custom_id, menu.options[2].value);
+  await expect(choices.nth(2)).toHaveAttribute('aria-pressed', 'true');
+  await expect(choices.first()).toContainText('0 votes');
+  await expect(choices.nth(2)).toContainText('1 vote');
+  assert.equal((await bot.request()).body.revision, revision);
+  assert.equal(posts.length, 3, 'Automatic start, explicit opener and one portal vote');
+  assert.equal(bot.calls.filter(call => call === 'add').length, 1);
   assert.deepEqual(errors, []);
 });

@@ -178,6 +178,28 @@ test('turning autoplay off, destroying a session, or queuing a song during disco
   }
 });
 
+test('a newly chosen mix waits out an old lookup and then prepares its own ballot exactly once', async () => {
+  const held = Promise.withResolvers();
+  const f = fixture({ mode: 'on', mixes: {
+    seed0000000: held.promise,
+    newseed0001: mixOf(['fresh000001', 'fresh000002', 'fresh000003']),
+  } });
+  f.player.queue.current = song('newseed0001');
+  f.player.queue.previous = [];
+  setRadio(f.player, true, f.current);
+  const original = refreshSuggestions(f.player, f.client);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.requests, [mixUrl('seed0000000')]);
+  setRadio(f.player, true, f.player.queue.current);
+  const replacements = [refreshSuggestions(f.player, f.client), refreshSuggestions(f.player, f.client)];
+  assert.equal(maintenanceStatus(f.client).inFlight, 1);
+  held.resolve(mixOf(['stale000001', 'stale000002']));
+  await Promise.all([original, ...replacements]);
+  assert.deepEqual(f.requests, [mixUrl('seed0000000'), mixUrl('newseed0001')]);
+  assert.deepEqual(suggestions(f.player).map(t => t.info.identifier).sort(), ['fresh000001', 'fresh000002', 'fresh000003']);
+  assert.equal(maintenanceStatus(f.client).inFlight, 0);
+});
+
 test('maintenance, concurrent queue ends, and source outages cannot create lookup storms', async () => {
   const f = fixture({ fallback: new Error('source failed') });
   let searches = 0; const search = f.player.search;
@@ -268,6 +290,10 @@ test('the room votes once per listener and the winner takes the next automatic h
   assert.equal(vote('200', third), true);
   assert.equal(vote('201', second), true);
   assert.deepEqual(roomBallot(player, client).choices.map(c => c.votes), [0, 1, 1]);
+  channel.members.delete('201');
+  assert.deepEqual(roomBallot(player, client).choices.map(c => c.votes), [0, 0, 1]);
+  channel.members.set(...members[1]);
+  assert.equal(roomBallot(player, client, '201').choices[1].selected, true);
   channel.members.delete('201');
   player.queue.tracks.push(song('human000001'));
   assert.equal(roomBallot(player, client), null);

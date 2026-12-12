@@ -522,7 +522,9 @@ test('Down from the search bar at the top reaches the first row of the page, not
   await browse(page);
   await page.getByRole('button', { name: 'Add music', exact: true }).first().focus();
   await press(page, 'ArrowDown');
-  // The first row is On repeat's actions.
+  // The first row now links to upcoming songs. Keep On repeat one step below it.
+  await expect(page.getByRole('button', { name: /Your next request.*Slow Motion/ })).toBeFocused();
+  await press(page, 'ArrowDown');
   expect(await focused(page)).toMatch(/^Add (all of )?On repeat( shuffled)?( again)?$/);
 });
 

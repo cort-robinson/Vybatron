@@ -2532,3 +2532,16 @@ test('Activity sessions frame only the dedicated document and bridge reads as th
   assert.equal((await f.request('/api/bootstrap', { headers })).status, 401);
   assert.equal((await f.request(room + '/commands', { headers, method: 'POST' })).status, 404);
 });
+
+test('room starts require a voice channel and revision, votes select a song in a specific ballot', async () => {
+  const { validateCommand } = await import('../src/commands.js');
+  const start = { command: 'room', subcommand: 'start', options: { voice: '300' }, expectedRevision: 'a'.repeat(32) };
+  const vote = { command: 'room', subcommand: 'vote', options: { ballot: 'b'.repeat(16) }, expectedTrackId: 'c'.repeat(24) };
+  for (const body of [start, { ...start, options: { ...start.options, query: 'song' } }, vote]) assert.deepEqual(validateCommand(body), body);
+  for (const body of [
+    { ...start, expectedRevision: undefined }, { ...start, options: { voice: 'stage' } }, { ...start, options: { query: 'bad' } },
+    { ...start, options: { voice: '300', query: 'a'.repeat(201) } }, { ...start, expectedTrackId: vote.expectedTrackId },
+    { ...vote, expectedTrackId: undefined }, { ...vote, options: { ballot: 'z'.repeat(16) } }, { ...vote, options: { ballot: 'b'.repeat(15) } },
+    { ...vote, options: { ...vote.options, voter: '200' } }, { ...vote, options: { ...vote.options, votes: 1 } },
+  ]) assert.throws(() => validateCommand(body));
+});

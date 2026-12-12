@@ -1,25 +1,27 @@
 import { guardedMutation, commandMutationPolicy } from '../utils/requests.js';
 import { savedSession } from '../utils/sessions.js';
+import { sessionHasMusic } from '../utils/session-status.js';
 import { plainText } from '../utils/presentation.js';
 import { parseSeekTimestamp } from '../utils/operations.js';
 import { validatePlaybackQuery } from '../utils/query.js';
 import { mixKey } from '../utils/library-actions.js';
 import { fail, PortalError } from './errors.js';
-import { requirePlayback, visible, visibleHistory, visibleSession, writable } from './policy.js';
+import { actorVoiceId, requirePlayback, visible, visibleHistory, visibleSession, writable } from './policy.js';
 import { snapshotProjection } from './projection.js';
 import { assertFavoriteSelection, assertHistorySelection, assertMixSelection, assertSuggestionSelection } from './selections.js';
 import { suggestions } from '../utils/radio.js';
 import { commandAuthorityPhase } from './timing.js';
+import * as room from './room.js';
 import * as transfer from './transfer.js';
 
-const ALLOWED = new Set(['play', 'playnext', 'pause', 'resume', 'seek', 'skip', 'skipto', 'back', 'stop', 'clear', 'remove', 'move', 'shuffle', 'loop', 'volume', 'filter', 'voteskip', 'radio', 'replay', 'session', 'favorite', 'mix', 'settings', 'queue', 'nowplaying', 'history', 'help', 'top', 'mymix', 'transfer', 'sleep']);
+const ALLOWED = new Set(['play', 'playnext', 'pause', 'resume', 'seek', 'skip', 'skipto', 'back', 'stop', 'clear', 'remove', 'move', 'shuffle', 'loop', 'volume', 'filter', 'voteskip', 'radio', 'replay', 'session', 'favorite', 'mix', 'settings', 'queue', 'nowplaying', 'history', 'help', 'top', 'mymix', 'transfer', 'sleep', 'room']);
 const CONFLICTING = new Set(['playnext', 'seek', 'skip', 'skipto', 'back', 'clear', 'remove', 'move', 'shuffle', 'replay']);
 // These handlers perform no admission work that needs guild authority. Their
 // first await is the native requireControl guard, which takes fresh authority
 // inside the bounded mutation lane before reading protected state. An earlier
 // admission or preflight grant would only repeat the same round back to back.
 const DIRECT_CONTROLS = new Set(['pause', 'resume', 'seek', 'filter', 'volume', 'skip', 'skipto', 'back', 'loop', 'shuffle',
-  'remove', 'move', 'clear', 'radio', 'voteskip', 'stop']);
+  'remove', 'move', 'clear', 'radio', 'voteskip', 'stop', 'room']);
 // Audible controls and song additions take their pre-mutation authority from
 // the Gateway cache when the policy can vouch for it, so the write isn't held
 // behind Discord REST rounds (an addition rechecks after each slow step).
@@ -29,7 +31,8 @@ const DIRECT_CONTROLS = new Set(['pause', 'resume', 'seek', 'filter', 'volume', 
 const GATEWAY_CONTROLS = new Set(['pause', 'resume', 'seek', 'filter', 'volume', 'skip', 'skipto', 'back', 'play', 'playnext']);
 const ROOT_KEYS = new Set(['actorId', 'command', 'subcommand', 'options', 'expectedRevision', 'expectedTrackId', 'expectedHistoryId', 'expectedMixVersion', 'expectedImportId', 'tracks']);
 // Portal-only handlers that are not slash commands, so never appear in publicCommands.
-const handler = (commandMap, name) => name === 'transfer' ? transfer : commandMap.get(name);
+const portalHandlers = new Map([['transfer', transfer], ['room', room]]);
+const handler = (commandMap, name) => portalHandlers.get(name) || commandMap.get(name);
 // Ordinary additions follow canAdd rules: same voice, no DJ role, no revision.
 const isAddition = ({ command, subcommand }) => command === 'play' || command === 'transfer' || (command === 'favorite' && subcommand === 'play')
   || (command === 'mix' && subcommand === 'load') || (['top', 'mymix'].includes(command) && subcommand === 'play') || (command === 'radio' && subcommand === 'promote');
@@ -61,7 +64,7 @@ export function validateCommand(body, commandMap) {
   if ((body.command === 'transfer') !== Object.hasOwn(body, 'tracks') || (body.command === 'transfer' && !transfer.validTransferTracks(body.tracks))) fail(400, 'invalid_tracks', 'Send between 1 and 100 public song links to move.');
   if (body.expectedRevision !== undefined && (typeof body.expectedRevision !== 'string' || !/^[a-f0-9]{32}$/.test(body.expectedRevision))) fail(400, 'invalid_revision', 'Use the revision from the latest snapshot.');
   const selections = [
-    ['expectedTrackId', (body.command === 'favorite' && ['play', 'remove'].includes(body.subcommand)) || (body.command === 'radio' && SUGGESTION_ACTIONS.has(body.subcommand)), /^[a-f0-9]{24}$/],
+    ['expectedTrackId', (body.command === 'favorite' && ['play', 'remove'].includes(body.subcommand)) || (body.command === 'radio' && SUGGESTION_ACTIONS.has(body.subcommand)) || (body.command === 'room' && body.subcommand === 'vote'), /^[a-f0-9]{24}$/],
     ['expectedHistoryId', body.command === 'replay', /^[^\u0000-\u001f\u007f]{1,40}$/],
     ['expectedMixVersion', body.command === 'mix' && body.subcommand === 'delete', /^[a-f0-9]{32}$/],
   ];
@@ -99,7 +102,8 @@ export function validateCommand(body, commandMap) {
     if (!valid || (option.choices && !option.choices.some(choice => choice.value === value))) fail(400, 'invalid_options', `The ${option.name} option is invalid.`);
     values[option.originalName] = value;
   }
-  const needsRevision = CONFLICTING.has(body.command) || (body.command === 'mix' && body.subcommand === 'save') || (body.command === 'favorite' && body.subcommand === 'add') || (body.command === 'session' && ['resume', 'discard'].includes(body.subcommand));
+  if (body.command === 'room' && body.subcommand === 'vote' && !/^[a-f0-9]{16}$/.test(values.ballot)) fail(400, 'invalid_options', 'Choose the current ballot.');
+  const needsRevision = CONFLICTING.has(body.command) || (body.command === 'room' && body.subcommand === 'start') || (body.command === 'mix' && body.subcommand === 'save') || (body.command === 'favorite' && body.subcommand === 'add') || (body.command === 'session' && ['resume', 'discard'].includes(body.subcommand));
   if (needsRevision && !body.expectedRevision) fail(400, 'revision_required', 'Refresh this session and include its revision before editing.');
   const policy = importing && body.expectedImportId ? { readOnly: false, playback: false, urgent: false } : commandMutationPolicy(body.command, body.subcommand);
   return { ...body, values, policy };
@@ -144,7 +148,8 @@ function commandAccess(client, context, command, { checkState = true } = {}) {
     }
     return;
   }
-  if (['play', 'playnext'].includes(name) && (validatePlaybackQuery(values.query) || values.query.startsWith('autocomplete:'))) fail(400, 'invalid_query', 'Enter a song title or supported public catalog link.');
+  const startMix = name === 'room' && action === 'start';
+  if ((['play', 'playnext'].includes(name) || (startMix && values.query !== undefined)) && (validatePlaybackQuery(values.query) || values.query.trim().startsWith('autocomplete:'))) fail(400, 'invalid_query', 'Enter a song title or supported public catalog link.');
   if (checkState) assertCommandSelection(client, context, command);
   if (name === 'mix' && action !== 'list') {
     const key = mixKey(values.name);
@@ -160,10 +165,11 @@ function commandAccess(client, context, command, { checkState = true } = {}) {
     if (checkState && name === 'mix' && (1 + (client.lavalink.getPlayer(context.guild.id).queue.tracks?.length || 0)) > 100) fail(400, 'mix_limit', 'A mix can contain at most 100 tracks.');
     return;
   }
-  const addition = isAddition(command);
   const checkpoint = name === 'session' ? savedSession(client.library, context.guild.id) : null;
-  requirePlayback(context, client, { dj: !addition && name !== 'voteskip', allowIdle: addition || name === 'playnext', saved: checkpoint });
+  requirePlayback(context, client, { ...playbackAccess(command), saved: checkpoint });
+  if (startMix && actorVoiceId(context.member) !== values.voice) fail(409, 'changed_session', 'Your voice channel changed. Check the room before starting a mix.');
   const player = client.lavalink?.getPlayer(context.guild.id);
+  if (startMix && sessionHasMusic(player)) fail(409, 'session_active', 'Music has started. You can add a song to the queue.');
   const queueSize = player?.queue?.tracks?.length || 0;
   if (checkState && ((name === 'remove' && values.position > queueSize) || (name === 'skipto' && values.index > queueSize))) fail(400, 'invalid_position', 'Choose an existing queue position.');
   if (checkState && name === 'move' && (values.from > queueSize || values.to > queueSize || values.from === values.to)) fail(400, 'invalid_position', 'Choose two different existing queue positions.');
@@ -172,7 +178,7 @@ function commandAccess(client, context, command, { checkState = true } = {}) {
     const info = player?.queue?.current?.info;
     if (position === null || !info || info.isStream || info.isSeekable === false || position >= info.duration) fail(400, 'invalid_seek', 'Choose a valid timestamp before the end of a seekable track.');
   }
-  if (!player && ['play', 'playnext', 'favorite', 'mix', 'top', 'mymix', 'transfer'].includes(name)) {
+  if (!player && ['play', 'playnext', 'favorite', 'mix', 'top', 'mymix', 'transfer', 'room'].includes(name)) {
     const text = context.channels.get(client.library.settings(context.guild.id).musicTextChannelId);
     if (!writable(context, text) || !visible(context, text)) fail(409, 'music_channel_required', 'An administrator must configure a visible music text channel before starting from the web.');
   }
@@ -186,14 +192,25 @@ function safeReply(payload) {
   return plainText(String(value || 'Request completed.').replace(/https?:\/\/\S+/gi, '[link]').replace(/<[@#][^>]+>/g, ''), { maxLength: 1000 });
 }
 
+function playbackAccess(command) {
+  const addition = isAddition(command);
+  return {
+    dj: !addition && command.command !== 'voteskip' && !(command.command === 'room' && command.subcommand === 'vote'),
+    allowIdle: addition || command.command === 'playnext' || (command.command === 'room' && command.subcommand === 'start'),
+  };
+}
+
 export async function executePortalCommand(client, policy, revisions, commandMap, guildId, body, { signal } = {}) {
   const command = validateCommand(body, commandMap);
   const nativePreflight = DIRECT_CONTROLS.has(command.command)
     && (command.command !== 'filter' || command.values.preset !== undefined);
+  const automaticMix = command.command === 'room' && command.subcommand === 'start' && !command.values.query;
+  let mutationStarted = false;
   const freshContext = (phase = 'native') => commandAuthorityPhase(phase, () => (phase === 'native' && GATEWAY_CONTROLS.has(command.command)
     && policy.gatewayGuild?.(body.actorId, guildId)) || policy.guild(body.actorId, guildId, undefined, { fresh: true, gateway: phase === 'finalDisclosure', urgent: command.command === 'stop',
     channelScope: ['history', 'replay', 'top', 'mymix'].includes(command.command) ? 'history' : 'session',
-    channelIds: command.command === 'settings' && command.subcommand === 'musicchannel' && command.values.channel ? [command.values.channel] : [] }));
+    channelIds: automaticMix && !mutationStarted && phase === 'native' ? client.stats?.voiceChannelIds?.(guildId) || []
+      : command.command === 'settings' && command.subcommand === 'musicchannel' && command.values.channel ? [command.values.channel] : [] }));
   let context = null;
   // Dynamic indices and source state are checked in preflight after the revision
   // fence inside the guild lane. A vanished old position is a stale intent, not
@@ -206,7 +223,6 @@ export async function executePortalCommand(client, policy, revisions, commandMap
   let message = 'Request completed.';
   let preview = null;
   let started = false;
-  let mutationStarted = false;
   let baseline = null;
   const source = client.lavalink?.getPlayer(guildId);
   const replySourceIds = source ? [source.voiceChannelId, source.textChannelId] : [];
@@ -231,6 +247,7 @@ export async function executePortalCommand(client, policy, revisions, commandMap
     async reply(payload) { this.replied = true; message = safeReply(payload); },
     async editReply(payload) { this.replied = true; message = safeReply(payload); },
     async followUp(payload) { this.replied = true; message = safeReply(payload); },
+    portalExpectedTrackId: command.expectedTrackId,
     portalTracks: command.tracks || [],
     portalImportId: command.expectedImportId || null,
     portalImportPreview(value) { preview = value; },
@@ -253,9 +270,8 @@ export async function executePortalCommand(client, policy, revisions, commandMap
       // started, dynamic queue indices/checkpoint conditions must not be applied
       // to our own already-edited state.
       if (mutationStarted) {
-        const addition = isAddition(command);
         if (command.command === 'settings') { if (!context.admin) fail(403, 'admin_required', 'Manage Server permission is required.'); }
-        else requirePlayback(context, client, { dj: !addition && command.command !== 'voteskip', sourceOnly: (command.command === 'favorite' && command.subcommand === 'add') || (command.command === 'mix' && command.subcommand === 'save'), allowIdle: addition || command.command === 'playnext' });
+        else requirePlayback(context, client, { ...playbackAccess(command), sourceOnly: (command.command === 'favorite' && command.subcommand === 'add') || (command.command === 'mix' && command.subcommand === 'save') });
       } else commandAccess(client, context, command);
       applyContext();
       assertRevision();

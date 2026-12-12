@@ -1,9 +1,8 @@
-import { ActionRowBuilder, StringSelectMenuBuilder, MessageFlags } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, MessageFlags } from 'discord.js';
 import { requireControl, requireSessionVisibility } from './guards.js';
 import {
   playerActionId,
   buildEmptyQueuePayload,
-  buildQueuePayload,
   buildSeekModal,
   buildSessionMixModal,
   buildStopConfirmationPayload,
@@ -12,6 +11,7 @@ import {
   textPayload,
 } from './messages.js';
 import {
+  privateQueuePayload,
   requestControllerEnd,
   getControllerRecord,
   getMessageLink,
@@ -28,14 +28,14 @@ import {
   skipCurrent,
   togglePlayback,
 } from './operations.js';
-import { roomBallot, voteForSuggestion } from './radio.js';
+import { ballotSnapshot, roomBallot, voteForSuggestion } from './radio.js';
 import { formatDuration, plainText, safeText, trackIdentity } from './presentation.js';
 import { clearVoiceStatusBeforeLeaving } from './voice-status.js';
 import { buildHelpPayload } from './help.js';
 import { inviteUrlFor } from './invite.js';
 import { buildHistoryPayload, historySessionKey, replayHistoryTrack } from './history.js';
 import { buildLyricsPayload, findSessionTrack, trackLyrics } from './lyrics.js';
-import { openAddSong, pickSong, submitSong } from './song-picker.js';
+import { openAddSong, pickSong, startRoomMix, submitSong } from './song-picker.js';
 import { cancelGuildMutations } from './requests.js';
 import { directControlPresentation, requestRefresh, retirePresentationPlayer } from './presentation-updates.js';
 import { cancelImport, commitImport } from './playlist-import.js';
@@ -70,6 +70,20 @@ async function rejectOrphanedController(interaction) {
   return null;
 }
 
+function ballotMenu(ballot) {
+  const pick = ballot.choices.find(choice => choice.selected);
+  const title = pick ? `Your pick is **${safeText(pick.track.info.title, { maxLength: 120 })}**.` : 'Pick the next autoplay song.';
+  const options = ballot.choices.map(({ track, id, votes, selected }) => ({
+    label: plainText(track.info.title, { maxLength: 100 }), value: id, default: selected,
+    description: plainText(`${votes} ${votes === 1 ? 'vote' : 'votes'} · ${track.info.author || 'Unknown artist'}`, { maxLength: 100 }),
+  }));
+  return { ...textPayload(`${title} You can change your vote until the song ends. Queued requests play first.`),
+    components: [
+      new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`ballot:${ballot.id}`).setPlaceholder('Vote for a song').addOptions(options)),
+      new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`ballot:refresh:${ballot.id}`).setLabel('Refresh votes').setStyle(ButtonStyle.Secondary)),
+    ] };
+}
+
 async function handlePlayerComponent(interaction, action, expectedIdentity = null) {
   const messageId = interaction.message?.id;
   if (messageId && !isEphemeralMessage(interaction.message)) {
@@ -83,6 +97,7 @@ async function handlePlayerComponent(interaction, action, expectedIdentity = nul
   if (!player) return rejectEndedSession(interaction);
 
   if (action === 'add') return openAddSong(interaction);
+  if (action === 'start') return startRoomMix(interaction);
 
   if (action === 'stop-cancel') {
     return interaction.update({ content: 'Stop cancelled.', components: [] });
@@ -93,8 +108,9 @@ async function handlePlayerComponent(interaction, action, expectedIdentity = nul
   if (action === 'stop-save') return interaction.showModal(buildSessionMixModal());
 
   if (action === 'queue') {
+    if (!await requireSessionVisibility(interaction, player)) return;
     return interaction.reply({
-      ...buildQueuePayload(player, 0, interaction.user?.id),
+      ...privateQueuePayload(interaction.client, player, 0, interaction.user?.id),
       flags: MessageFlags.Ephemeral,
     });
   }
@@ -102,14 +118,9 @@ async function handlePlayerComponent(interaction, action, expectedIdentity = nul
   if (action === 'visualizer' || action === 'vote') {
     if (!await requireControl(interaction, { checkDJ: false }) || !await requireSessionVisibility(interaction, player)) return;
     if (action === 'visualizer') return interaction.launchActivity();
-    const ballot = roomBallot(player, interaction.client);
+    const ballot = roomBallot(player, interaction.client, interaction.user.id);
     if (!ballot) return interaction.reply(ephemeralText('Voting opens when autoplay has choices and the queue is empty.'));
-    const options = ballot.choices.map(({ track, id, votes }) => ({
-      label: plainText(track.info.title, { maxLength: 100 }), value: id,
-      description: plainText(`${votes} ${votes === 1 ? 'vote' : 'votes'} · ${track.info.author || 'Unknown artist'}`, { maxLength: 100 }),
-    }));
-    return interaction.reply({ ...ephemeralText('Pick the next autoplay song. You can change your vote until the song ends. Queued requests play first.'),
-      components: [new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId(`ballot:${ballot.id}`).setPlaceholder('Vote for a song').addOptions(options))] });
+    return interaction.reply({ ...ballotMenu(ballot), flags: MessageFlags.Ephemeral });
   }
 
   if (action === 'refresh') {
@@ -210,42 +221,45 @@ async function handlePlayerComponent(interaction, action, expectedIdentity = nul
   return null;
 }
 
-async function handleQueueNavigation(interaction, page, ownerId = 'any') {
-  if (ownerId !== 'any' && interaction.user?.id !== ownerId) {
-    return interaction.reply(ephemeralText('Only the person who opened this queue can change pages.'));
+// Old private replies keep working. A refresh upgrades them to a session-bound view.
+function queueAction(customId) {
+  const current = /^queue:v3:(page|refresh|jump):([^:]+):([a-f0-9]{12}):(all|mine):(\d+)(?::(?:previous|next))?$/.exec(customId);
+  if (current) return { action: current[1], owner: current[2], session: current[3], mine: current[4] === 'mine', page: Number(current[5]) };
+  const owned = /^queue:v2:(page|refresh|jump):([^:]+):(\d+)(?::(?:previous|next))?$/.exec(customId);
+  if (owned) return { action: owned[1], owner: owned[2], page: Number(owned[3]) };
+  const legacy = /^queue:v1:(page|refresh|jump):(\d+)(?::(?:previous|next))?$/.exec(customId);
+  return legacy && { action: legacy[1], owner: 'any', page: Number(legacy[2]) };
+}
+
+async function handleQueueComponent(interaction, { action, owner, session, mine, page }) {
+  if (owner !== 'any' && interaction.user?.id !== owner) {
+    return interaction.reply(ephemeralText('Only the person who opened this queue can use it.'));
   }
   const player = interaction.client.lavalink?.getPlayer(interaction.guildId);
   if (!player) {
     await interaction.update(buildEmptyQueuePayload());
     return interaction.followUp(ephemeralText('This playback session has ended. Add something with /play.'));
   }
-  return interaction.update(buildQueuePayload(player, page, ownerId));
-}
-
-async function handleQueueJump(interaction, page, ownerId = 'any') {
-  if (ownerId !== 'any' && interaction.user?.id !== ownerId) {
-    return interaction.reply(ephemeralText('Only the person who opened this queue can use it.'));
+  if (session && historySessionKey(player) !== session) {
+    return interaction.reply(ephemeralText('This session has ended. Use /queue to open the current one.'));
   }
-  const existingPlayer = interaction.client.lavalink?.getPlayer(interaction.guildId);
-  if (!existingPlayer) {
-    await interaction.update(buildEmptyQueuePayload());
-    return interaction.followUp(ephemeralText('This playback session has ended. Add something with /play.'));
-  }
-  const player = await requireControl(interaction);
-  if (!player) return null;
+  if (!await requireSessionVisibility(interaction, player)) return;
+  const view = () => privateQueuePayload(interaction.client, player, page, owner, mine);
+  if (action !== 'jump') return interaction.update(view());
+  if (await requireControl(interaction) !== player) return;
 
   const [indexText, expectedIdentity] = String(interaction.values?.[0] || '').split(':');
-  const index = Number.parseInt(indexText, 10);
+  const index = Number(indexText);
   const target = player.queue.tracks[index - 1];
-  if (!Number.isInteger(index) || index < 1 || !target || trackIdentity(target) !== expectedIdentity) {
-    await interaction.update(buildQueuePayload(player, page, ownerId));
-    return interaction.followUp(ephemeralText('The queue changed; choose a track again.'));
+  if (!Number.isInteger(index) || index < 1 || !target || trackIdentity(target) !== expectedIdentity || (mine && target.requester?.id !== owner)) {
+    await interaction.update(view());
+    return interaction.followUp(ephemeralText('The queue changed. Choose a track again.'));
   }
 
   await interaction.deferUpdate();
   await player.skip(index);
-  await interaction.editReply(buildQueuePayload(player, page, ownerId));
-  return null;
+  if (!await requireSessionVisibility(interaction, player)) return;
+  return interaction.editReply(view());
 }
 
 async function handleHistoryComponent(interaction, action, ownerId, session, page) {
@@ -257,16 +271,18 @@ async function handleHistoryComponent(interaction, action, ownerId, session, pag
     await interaction.update({ ...buildHistoryPayload(null), components: [] });
     return interaction.followUp(ephemeralText('This playback session has ended. Open /history for the current session.'));
   }
+  if (!await requireSessionVisibility(interaction, existingPlayer)) return;
   if (action !== 'replay') return interaction.update(buildHistoryPayload(existingPlayer, page, ownerId));
 
   const player = await requireControl(interaction);
-  if (!player) return null;
+  if (player !== existingPlayer) return;
   const [positionText, identity] = String(interaction.values?.[0] || '').split(':');
   if (!/^\d+$/.test(positionText) || !/^[a-f0-9]{12}$/.test(identity || '')) {
     return interaction.reply(ephemeralText('Choose a recent track from /history.'));
   }
   await interaction.deferUpdate();
   const result = await replayHistoryTrack(player, Number(positionText), identity);
+  if (!await requireSessionVisibility(interaction, player)) return;
   await interaction.editReply(buildHistoryPayload(player, page, ownerId));
   if (result.error) return interaction.followUp(ephemeralText(result.error));
   requestRefresh(interaction.client, player);
@@ -295,7 +311,9 @@ async function handleLyricsPage(interaction, ownerId, identity, page) {
 export async function handleMessageComponent(interaction) {
   const customId = playerActionId(interaction) || '';
   if (customId.startsWith('music:v1:pick:') && interaction.isStringSelectMenu()) return pickSong(interaction);
-  const playerMatch = /^player:v1:(add|toggle|skip|back|shuffle|loop|seek|queue|refresh|stop|stop-confirm|stop-cancel|stop-save)$/.exec(customId);
+  if (customId === 'music:v1:add' && interaction.isButton()) return openAddSong(interaction);
+  if (customId === 'music:v1:start' && interaction.isButton()) return startRoomMix(interaction);
+  const playerMatch = /^player:v1:(add|start|toggle|skip|back|shuffle|loop|seek|queue|refresh|stop|stop-confirm|stop-cancel|stop-save)$/.exec(customId);
   if (playerMatch) return handlePlayerComponent(interaction, playerMatch[1]);
 
   const favoriteMatch = /^player:v2:favorite:([a-f0-9]{12})$/.exec(customId);
@@ -310,12 +328,16 @@ export async function handleMessageComponent(interaction) {
     const { handleMixtape } = await import('./mixtape-card.js');
     return handleMixtape(interaction, mix[1], mix[3], mix[2]);
   }
-  const ballot = /^ballot:([a-f0-9]{16})$/.exec(customId);
-  if (ballot && interaction.isStringSelectMenu()) {
+  const ballot = /^ballot:(refresh:)?([a-f0-9]{16})$/.exec(customId);
+  if (ballot && (ballot[1] ? interaction.isButton() : interaction.isStringSelectMenu())) {
     const player = await requireControl(interaction, { checkDJ: false });
     if (!player || !await requireSessionVisibility(interaction, player)) return;
-    const accepted = voteForSuggestion(player, interaction.client, interaction.user.id, ballot[1], interaction.values[0]);
-    return interaction.update({ content: accepted ? 'Vote counted. Open the ballot again to change your pick.' : 'That ballot has closed. Open the current player for the next vote.', components: [] });
+    const { client, user } = interaction;
+    const accepted = !ballot[1] && voteForSuggestion(player, client, user.id, ballot[2], interaction.values[0]);
+    if (accepted) client.emit?.('roomVote', player.guildId);
+    const current = ballot[1] ? roomBallot(player, client, user.id) : accepted && ballotSnapshot(player, client, user.id);
+    if (current?.id !== ballot[2]) return interaction.update({ content: 'That ballot has closed. Open the current player for the next vote.', components: [] });
+    return interaction.update(ballotMenu(current));
   }
 
   const helpMatch = /^help:v2:topic:([^:]+)$/.exec(customId);
@@ -323,7 +345,7 @@ export async function handleMessageComponent(interaction) {
     if (helpMatch[1] !== 'any' && interaction.user?.id !== helpMatch[1]) {
       return interaction.reply(ephemeralText('Only the person who opened this help can change topics.'));
     }
-    return interaction.update(buildHelpPayload(interaction.client, interaction.values?.[0], helpMatch[1], { inviteUrl: await inviteUrlFor(interaction.client, interaction.user?.id) }));
+    return interaction.update(buildHelpPayload(interaction.client, interaction.values?.[0], helpMatch[1], { guildId: interaction.guildId, inviteUrl: await inviteUrlFor(interaction.client, interaction.user?.id) }));
   }
 
   const historyMatch = /^history:v2:(page|refresh|replay):([^:]+):([a-f0-9]{12}):(\d+)(?::(?:previous|next))?$/.exec(customId);
@@ -334,34 +356,8 @@ export async function handleMessageComponent(interaction) {
   const lyricsMatch = /^lyrics:v1:page:([^:]+):([a-f0-9]{12}):(\d+):(?:previous|next)$/.exec(customId);
   if (lyricsMatch && interaction.isButton()) return handleLyricsPage(interaction, lyricsMatch[1], lyricsMatch[2], Number(lyricsMatch[3]));
 
-  const pageMatch = /^queue:v1:(?:page|refresh):(\d+)(?::(?:previous|next))?$/.exec(customId);
-  if (pageMatch && interaction.isButton()) {
-    return handleQueueNavigation(interaction, Number.parseInt(pageMatch[1], 10));
-  }
-
-  const jumpMatch = /^queue:v1:jump:(\d+)$/.exec(customId);
-  if (jumpMatch && interaction.isStringSelectMenu()) {
-    return handleQueueJump(interaction, Number.parseInt(jumpMatch[1], 10));
-  }
-
-  const ownedPageMatch = /^queue:v2:(?:page|refresh):([^:]+):(\d+)(?::(?:previous|next))?$/.exec(customId);
-  if (ownedPageMatch && interaction.isButton()) {
-    return handleQueueNavigation(
-      interaction,
-      Number.parseInt(ownedPageMatch[2], 10),
-      ownedPageMatch[1]
-    );
-  }
-
-  const ownedJumpMatch = /^queue:v2:jump:([^:]+):(\d+)$/.exec(customId);
-  if (ownedJumpMatch && interaction.isStringSelectMenu()) {
-    return handleQueueJump(
-      interaction,
-      Number.parseInt(ownedJumpMatch[2], 10),
-      ownedJumpMatch[1]
-    );
-  }
-
+  const queue = queueAction(customId);
+  if (queue && (queue.action === 'jump' ? interaction.isStringSelectMenu() : interaction.isButton())) return handleQueueComponent(interaction, queue);
   return null;
 }
 

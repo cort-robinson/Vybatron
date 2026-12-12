@@ -26,6 +26,10 @@ export const SESSION_STATUS = Object.freeze({
   ENDED: 'ended',
 });
 
+export function sessionHasMusic(player) {
+  return Boolean(player && (player.playing || player.paused || player.queue?.current || player.queue?.tracks?.length));
+}
+
 const STICKY = new Set([SESSION_STATUS.UNAVAILABLE, SESSION_STATUS.QUEUE_FINISHED]);
 
 // A label to keep on a controller record: recovering is stamped with the

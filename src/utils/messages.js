@@ -14,6 +14,7 @@ import {
   NO_MENTIONS,
   plainText,
   playbackRate,
+  playingPosition,
   pluralize,
   progressBar,
   remainingTrackDuration,
@@ -22,6 +23,7 @@ import {
   safeUrl,
   trackIdentity,
 } from './presentation.js';
+import { historySessionKey } from './history.js';
 import { waveform } from './music-art.js';
 import { getAudioPreset } from './filters.js';
 import { sleepTimer } from './sleep-timer.js';
@@ -83,14 +85,33 @@ function playerStatus(state) {
   }
 }
 
+export function voteButton() { return new ButtonBuilder().setCustomId('player:v1:vote').setStyle(ButtonStyle.Secondary).setLabel('Vote on the next song'); }
+
+export function startRow({ controller = false } = {}) {
+  const prefix = controller ? 'player' : 'music';
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`${prefix}:v1:add`).setLabel('Add a song').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`${prefix}:v1:start`).setLabel('Start room mix').setStyle(ButtonStyle.Secondary),
+  );
+  if (controller && config.portalOrigin) {
+    row.addComponents(new ButtonBuilder().setLabel('Open web player').setStyle(ButtonStyle.Link).setURL(config.portalOrigin));
+  }
+  return row;
+}
+
+export function idleMusicPayload(message) {
+  return { ...ephemeralText(`${message} Add a song, or start a room mix to keep autoplay going after requests.`), components: [startRow()] };
+}
+
 function playerComponents(player, state, track) {
+  if (state === 'queue-finished') return [startRow({ controller: true })];
   const active = state === 'playing' || state === 'paused';
   const recovering = state === 'recovering';
   const disabled = !active || !track;
   const button = (id, label, unavailable, style = ButtonStyle.Secondary) => new ButtonBuilder()
     .setCustomId(id).setLabel(label).setStyle(style).setDisabled(unavailable);
   const playbackRow = new ActionRowBuilder().addComponents(
-    button('player:v1:add', 'Add a song', !active && !recovering && state !== 'queue-finished', ButtonStyle.Primary),
+    button('player:v1:add', 'Add a song', !active && !recovering, ButtonStyle.Primary),
     button('player:v1:toggle', state === 'paused' ? 'Resume' : 'Pause', disabled),
     button('player:v1:skip', 'Skip', disabled && !recovering),
     button('player:v1:queue', 'View queue', !active && !recovering),
@@ -164,7 +185,7 @@ function displayPosition(player, state = playbackState(player)) {
   const fallback = Number.isSafeInteger(reported) && reported >= 0 ? reported : 0;
   // Lavalink-client's position getter adds elapsed time even after audio stops.
   if (state !== 'playing' || player?.paused || player?.playing === false) return fallback;
-  const live = player?.position;
+  const live = playingPosition(player);
   return Number.isFinite(live) && live >= 0 ? live : fallback;
 }
 
@@ -223,19 +244,22 @@ export function remainingQueueDuration(player, { state = playbackState(player) }
   return total;
 }
 
-function queueStartDelay(player, index) {
-  if (player?.paused || player?.playing === false || (player?.repeatMode && player.repeatMode !== 'off')) return null;
+// Calculate against the entire queue once, before pagination or filtering.
+// A stream (or a missing duration) only obscures the songs *after* it.
+function queueRows(player, state) {
   const rate = playbackRate(player);
-  if (!rate) return null;
-  let delay = player?.queue?.current ? remainingCurrentDuration(player, player.queue.current) : 0;
-  if (delay === null) return null;
-  const tracks = player?.queue?.tracks || [];
-  for (let previous = 0; previous < index; previous += 1) {
-    const info = tracks[previous]?.info;
-    if (!info || info.isStream || !Number.isFinite(info.duration) || info.duration <= 0) return null;
-    delay += info.duration / rate;
-  }
-  return delay;
+  const timer = sleepTimer(player);
+  const timed = rate && state === 'playing' && player.playing !== false && !player.paused && player.queue.current
+    && player.node?.connected !== false && (player.repeatMode ?? 'off') === 'off' && timer?.mode !== 'track';
+  const limit = timer?.mode === 'time' ? timer.endsAt - Date.now() : Infinity;
+  let delay = timed ? remainingCurrentDuration(player, player.queue.current, state) : null;
+  return (player?.queue?.tracks || []).map((track, index) => {
+    const row = { track, position: index + 1, delay: delay !== null && delay < limit ? delay : null };
+    const info = track?.info;
+    if (delay !== null && info && !info.isStream && Number.isFinite(info.duration) && info.duration > 0) delay += info.duration / rate;
+    else delay = null;
+    return row;
+  });
 }
 
 export function buildPlayerPayload(player, {
@@ -261,7 +285,7 @@ export function buildPlayerPayload(player, {
       safeText(info.author, { fallback: 'Unknown artist', maxLength: 160 }),
       playbackLine(player, info, state),
       '',
-      ballot ? '**Up next**\nVote below for the next autoplay song, or add a request with `/play`.' : playerQueuePreview(player, state),
+      ballot ? '**Up next**\nVote for the next autoplay song. Requests play first.' : playerQueuePreview(player, state),
     ];
     const progress = !info.isStream && ['playing', 'paused'].includes(state)
       ? progressBar(displayPosition(player, state), info.duration)
@@ -294,16 +318,16 @@ export function buildPlayerPayload(player, {
   }
   const components = playerComponents(player, state, track);
   const extras = new ActionRowBuilder();
-  if (ballot) extras.addComponents(new ButtonBuilder().setCustomId('player:v1:vote').setStyle(ButtonStyle.Secondary).setLabel('Vote on the next song'));
+  if (ballot) extras.addComponents(voteButton());
   if (visualizer) extras.addComponents(new ButtonBuilder().setCustomId('player:v1:visualizer').setStyle(ButtonStyle.Secondary).setLabel('Open visualizer'));
   if (extras.components.length) components.push(extras);
   return { embeds: [embed], components, attachments: [], files, allowedMentions: NO_MENTIONS };
 }
 
-export function clampQueuePage(player, page) {
-  const total = player?.queue?.tracks?.length || 0;
-  const maxPage = Math.max(0, Math.ceil(total / QUEUE_PAGE_SIZE) - 1);
-  return Math.min(Math.max(Number.parseInt(page, 10) || 0, 0), maxPage);
+function lastQueuePage(count) { return Math.max(0, Math.ceil(count / QUEUE_PAGE_SIZE) - 1); }
+
+export function clampQueuePage(player, page, count = player?.queue?.tracks?.length || 0) {
+  return Math.min(Math.max(Number.parseInt(page, 10) || 0, 0), lastQueuePage(count));
 }
 
 function queueLine(track, index, delay = null) {
@@ -324,65 +348,77 @@ function currentQueueLine(track) {
   return `${safeText(info.title, { fallback: 'Unknown track', maxLength: 150 })} — ${safeText(info.author, { fallback: 'Unknown artist', maxLength: 90 })} • \`${formatDuration(info.duration, info.isStream)}\`${requestedBy}`;
 }
 
-export function buildQueuePayload(player, requestedPage = 0, ownerId = 'any') {
+export function buildQueuePayload(player, requestedPage = 0, ownerId = 'any', { mine = false, state = playbackState(player), ballot = null } = {}) {
   const current = player?.queue?.current || null;
-  const tracks = player?.queue?.tracks || [];
-  const page = clampQueuePage(player, requestedPage);
+  const all = queueRows(player, state);
+  const personal = ownerId === 'any' ? [] : all.filter(({ track }) => track.requester?.id === ownerId);
+  const rows = mine ? personal : all;
+  const page = clampQueuePage(player, requestedPage, rows.length);
   const start = page * QUEUE_PAGE_SIZE;
-  const pageTracks = tracks.slice(start, start + QUEUE_PAGE_SIZE);
-  const end = start + pageTracks.length;
-  const total = tracks.length;
+  const pageRows = rows.slice(start, start + QUEUE_PAGE_SIZE);
+  const end = start + pageRows.length;
+  const total = all.length;
 
   const lines = [];
-  if (current?.info) {
-    lines.push(`**Now playing**\n${currentQueueLine(current)}`);
+  if (current?.info) lines.push(`**Now playing**\n${currentQueueLine(current)}`);
+  if (personal.length && !mine) {
+    const { position, delay } = personal[0];
+    lines.push(`**Your next request** • #${position}${delay === null ? '' : ` • in ~${formatDuration(delay)}`}`);
   }
-  lines.push(total > 0 ? `**Up next • ${start + 1}–${end} of ${total}**` : '**Up next**\nNo tracks queued.');
-  pageTracks.forEach((track, offset) => lines.push(queueLine(track, start + offset + 1, queueStartDelay(player, start + offset))));
+  const heading = mine ? 'My requests' : 'Up next';
+  if (rows.length) lines.push(`**${heading} • ${start + 1}–${end} of ${rows.length}**`);
+  else if (mine) lines.push('You have no upcoming requests.');
+  else lines.push(ballot ? '**Up next**\nVote for the next autoplay song. Requests play first.' : '**Up next**\nNo tracks queued.');
+  pageRows.forEach(({ track, position, delay }) => lines.push(queueLine(track, position, delay)));
 
   const embed = new EmbedBuilder()
     .setColor(COLORS.brand)
     .setTitle('Queue')
     .setDescription(lines.join('\n'));
-  const remaining = remainingQueueDuration(player);
+  const remaining = remainingQueueDuration(player, { state });
   embed.setFooter({
     text: `${total} upcoming • ${player?.repeatMode && player.repeatMode !== 'off' ? `Loop: ${player.repeatMode}` : remaining === null ? 'Unknown remaining' : `${formatDuration(remaining)} remaining`}${player?.paused ? ' • Paused' : ''}`,
   });
   const artwork = safeUrl(current?.info?.artworkUrl);
   if (artwork) embed.setThumbnail(artwork);
 
-  const maxPage = Math.max(0, Math.ceil(total / QUEUE_PAGE_SIZE) - 1);
+  const maxPage = lastQueuePage(rows.length);
+  const binding = `${ownerId}:${historySessionKey(player)}`;
+  const view = `${binding}:${mine ? 'mine' : 'all'}`;
   const navigation = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`queue:v2:page:${ownerId}:${Math.max(0, page - 1)}:previous`)
+      .setCustomId(`queue:v3:page:${view}:${Math.max(0, page - 1)}:previous`)
       .setLabel('Previous')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(page === 0),
     new ButtonBuilder()
-      .setCustomId(`queue:v2:page:${ownerId}:${Math.min(maxPage, page + 1)}:next`)
+      .setCustomId(`queue:v3:page:${view}:${Math.min(maxPage, page + 1)}:next`)
       .setLabel('Next')
       .setStyle(ButtonStyle.Secondary)
       .setDisabled(page >= maxPage),
     new ButtonBuilder()
-      .setCustomId(`queue:v2:refresh:${ownerId}:${page}`)
+      .setCustomId(`queue:v3:refresh:${view}:${page}`)
       .setLabel('Refresh')
       .setStyle(ButtonStyle.Secondary)
   );
 
+  if (personal.length || mine) navigation.addComponents(new ButtonBuilder()
+    .setCustomId(`queue:v3:page:${binding}:${mine ? 'all' : 'mine'}:0`)
+    .setLabel(mine ? 'All songs' : `My requests (${personal.length})`).setStyle(ButtonStyle.Primary));
+  if (ballot) navigation.addComponents(voteButton());
   const components = [navigation];
-  if (pageTracks.length > 0) {
+  if (pageRows.length > 0) {
     const select = new StringSelectMenuBuilder()
-      .setCustomId(`queue:v2:jump:${ownerId}:${page}`)
+      .setCustomId(`queue:v3:jump:${view}:${page}`)
       .setPlaceholder('Jump to a track…')
-      .addOptions(pageTracks.map((track, offset) => {
-        const absoluteIndex = start + offset + 1;
+      .addOptions(pageRows.map(({ track, position }) => {
         return {
           label: plainText(track?.info?.title, { fallback: 'Unknown track', maxLength: 100 }),
           description: plainText(
-            `${track?.info?.author || 'Unknown artist'} • ${formatDuration(track?.info?.duration, track?.info?.isStream)}`,
+            `#${position} • ${track?.info?.author || 'Unknown artist'} • ${formatDuration(track?.info?.duration, track?.info?.isStream)}`,
             { maxLength: 100 }
           ),
-          value: `${absoluteIndex}:${trackIdentity(track)}`,
+          value: `${position}:${trackIdentity(track)}`,
         };
       }));
     components.push(new ActionRowBuilder().addComponents(select));

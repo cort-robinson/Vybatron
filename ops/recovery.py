@@ -50,6 +50,10 @@ MAX_RELAYED = 64
 # play, is usually a transient WARP/YouTube flap (~15 min of consecutive
 # degraded runs before alerting). Outages still alert after two runs.
 DEGRADED_ALERT_RUNS = 3
+# The same videos feed both isolated and production probes. Their availability
+# can flip the diagnosis without starting a new incident.
+YOUTUBE_PROBE_INCIDENTS = {'canary_degraded': 1, 'live_audio': 2}
+PROBE_RECOVERY_RUNS = 3
 # The isolated decode probe starts a JVM and streams two YouTube videos. While
 # nothing is playing and nothing has changed since a passing decode, the cheap
 # checks (containers, WARP, Lavalink API, bot, cipher, live YouTube search and
@@ -791,6 +795,13 @@ class Coordinator:
         kind_failures = 0 if healthy else (previous_kind + 1 if previous == kind else 1)
         self.state.update(status=kind, checked_at=now, failures=failures, kind_failures=kind_failures,
                           detail=detail, version=self.backend.current())
+        notified = self.state.get('incident_notified')
+        if healthy and notified in YOUTUBE_PROBE_INCIDENTS:
+            self.state['probe_healthy_runs'] = self.state.get('probe_healthy_runs', 0) + 1
+            if self.state['probe_healthy_runs'] < PROBE_RECOVERY_RUNS:
+                self.save()
+                return self.state
+        self.state.pop('probe_healthy_runs', None)
         if healthy and self.state.pop('incident_notified', False):
             self.state['started'] = True
             self.event('Vybatron has recovered. Discord connectivity, search, and audio checks are healthy again.')
@@ -799,7 +810,9 @@ class Coordinator:
             self.event('Vybatron monitoring is enabled. Connectivity and search are checked about every five minutes, and decoded audio every five minutes while music plays (about every 30 minutes when idle and unchanged). Official YouTube plugin updates are checked every six hours and after persistent playback failures; updates must pass full playback tests and wait for an empty player/queue. Failed updates are rolled back. Routine successful checks stay quiet.')
         elif (not healthy
               and (kind_failures if self.state.get('incident_notified') else failures) >= (DEGRADED_ALERT_RUNS if kind in ['canary_degraded', 'search'] else 2)
-              and self.state.get('incident_notified') != kind):
+              and notified != kind
+              and not (kind in YOUTUBE_PROBE_INCIDENTS and notified in YOUTUBE_PROBE_INCIDENTS
+                       and YOUTUBE_PROBE_INCIDENTS[kind] < YOUTUBE_PROBE_INCIDENTS[notified])):
             self.state['incident_notified'] = kind
             self.event(f'Vybatron needs attention: {detail or kind}. Automatic recovery is limited to avoid repeated interruptions. Current YouTube plugin: {self.backend.current()}.')
         self.save()

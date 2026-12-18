@@ -406,6 +406,38 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.coordinator.state['incident_notified'], 'source')
         self.assertEqual(len(self.attention()), 1)
 
+    def test_youtube_probe_incident_dedupes_flaps_and_keeps_escalation(self):
+        finish = self.coordinator.finish
+        for kind in ['canary_degraded'] * 3:
+            finish(kind, self.clock)
+        self.assertEqual(len(self.attention()), 1)
+        for kind in ['healthy', 'live_audio', 'live_audio']:
+            finish(kind, self.clock)
+        self.assertEqual(len(self.attention()), 2)
+        self.assertEqual(self.coordinator.state['incident_notified'], 'live_audio')
+
+        # Alternate classifications and isolated successes after the alert was delivered.
+        self.coordinator.state['outbox'].clear()
+        for kind in ['canary_degraded'] * 3 + ['healthy'] * 2 + ['live_audio'] * 2:
+            finish(kind, self.clock)
+        self.assertEqual(self.coordinator.state['outbox'], [])
+        self.assertEqual(self.coordinator.state['incident_notified'], 'live_audio')
+        # Restarting the monitor process preserves the open incident and healthy count.
+        finish('healthy', self.clock)
+        self.coordinator = r.Coordinator(self.backend)
+        for _ in range(2):
+            self.coordinator.finish('healthy', self.clock)
+        self.assertNotIn('incident_notified', self.coordinator.state)
+        self.assertIn('has recovered', self.coordinator.state['outbox'][0]['message'])
+
+    def test_probe_debounce_does_not_hide_an_independent_outage(self):
+        for kind in ['canary_degraded'] * 3 + ['healthy'] + ['network'] * 2:
+            self.coordinator.finish(kind, self.clock)
+        self.assertEqual(self.coordinator.state['incident_notified'], 'network')
+        self.assertEqual(len(self.attention()), 2)
+        self.coordinator.finish('healthy', self.clock)
+        self.assertNotIn('incident_notified', self.coordinator.state)
+
     def test_unresponsive_cipher_is_restarted_when_idle(self):
         self.backend.kind, self.backend.fix_recovery = 'cipher', True
         self.cycle()

@@ -117,6 +117,9 @@ test('a room starts in the portal and the same listener changes their ballot in 
   await expect(choices).toHaveCount(3);
   await choices.first().click();
   await expect(choices.first()).toHaveAttribute('aria-pressed', 'true');
+  // Starting a room saves its session checkpoint asynchronously, which also
+  // changes the revision. Let that settle before checking the vote in isolation.
+  await expect.poll(() => Boolean(bot.library.revisionInputs(bot.guild.id).session)).toBe(true);
   const revision = (await bot.request()).body.revision;
   // Real component handlers in the same bot, with no page post or reload.
   let payload;

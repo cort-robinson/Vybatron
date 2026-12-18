@@ -119,6 +119,12 @@ YouTube changes without a working upstream fix and expired OAuth credentials can
 still require manual intervention. Canary checks do not prove Discord voice
 delivery or playback of every possible track.
 
+An isolated test-video failure and a production failure to play the same test
+videos share one probe incident. A persistent production failure can escalate
+once; switching back to a test-video failure does not re-alert. Three healthy
+checks close the incident. Independent outages and bot playback alerts keep
+their own handling.
+
 The outbox holds at most 32 notices, delivers at most five per run, and stops at
 the first failed delivery. Decoder results are schema-checked and retain only
 audio counts, completion state, and public error categories.

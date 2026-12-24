@@ -1,11 +1,11 @@
-FROM node:24.23.0-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS web-build
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS web-build
 WORKDIR /build/portal/web
 COPY portal/web/package.json portal/web/package-lock.json ./
 RUN npm ci
 COPY portal/web/ ./
 RUN npm run build
 
-FROM node:24.23.0-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS runtime
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runtime
 WORKDIR /app/portal/server
 COPY portal/server/package.json portal/server/package-lock.json ./
 RUN npm ci --omit=dev

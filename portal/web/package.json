@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/build-icon-set.mjs --check && tsc -b && vite build && vite build --mode activity && node scripts/build-sw.mjs && node scripts/compress.mjs",
+    "build": "npm run build:browser && node scripts/compress.mjs",
+    "build:browser": "node scripts/build-icon-set.mjs --check && tsc -b && vite build && vite build --mode activity && node scripts/build-sw.mjs",
     "typecheck": "tsc -b",
     "preview": "vite preview",
     "test": "playwright test",

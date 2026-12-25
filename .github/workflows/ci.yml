@@ -248,7 +248,7 @@ jobs:
           { echo "browser=$BROWSER"; echo "android=$ANDROID"; } | tee -a "$GITHUB_OUTPUT"
 
   browser:
-    name: browser (${{ matrix.shard }}/${{ strategy.job-total }})
+    name: browser (${{ matrix.shard }})
     needs: plan
     if: needs.plan.outputs.browser == 'true'
     runs-on: ubuntu-latest
@@ -258,7 +258,8 @@ jobs:
       matrix:
         # Each shard is CPU-bound at 2 workers (the WebGL specs render in software),
         # so more machines, not more workers, is what shortens the suite.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        # Keep the slow visualizer cases from landing together on the last shard.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     defaults:
       run:
         working-directory: portal/web
@@ -285,7 +286,17 @@ jobs:
       - name: Install browser
         run: npx playwright install chromium --only-shell
       - name: Verify portal desktop, phone and accessibility
-        run: npx playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          TOTAL: ${{ strategy.job-total }}
+        run: |
+          regular=$((TOTAL - 2))
+          visualizer='visualizer\.spec\.ts'
+          if (( SHARD <= regular )); then
+            npx playwright test --grep-invert "$visualizer" --shard="$SHARD/$regular"
+          else
+            npx playwright test --grep "$visualizer" --shard="$((SHARD - regular))/2"
+          fi
       - name: Upload failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

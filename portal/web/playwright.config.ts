@@ -14,6 +14,6 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   use: { baseURL: origin, channel: process.env.PLAYWRIGHT_CHANNEL || undefined, trace: 'retain-on-failure', screenshot: 'only-on-failure', serviceWorkers: 'block' },
   // A listener from another worktree must never supply this checkout's evidence.
-  // Tests run against a fresh production build, which loads much faster than dev.
-  webServer: { command: `npm run build && npx vite preview --host 127.0.0.1 --port ${port} --strictPort`, url: origin, reuseExistingServer: false, timeout: 120_000 },
+  // Vite preview and the HTTP fixture serve plain files. Only the portal server uses precompressed copies.
+  webServer: { command: `npm run build:browser && npx vite preview --host 127.0.0.1 --port ${port} --strictPort`, url: origin, reuseExistingServer: false, timeout: 120_000 },
 });

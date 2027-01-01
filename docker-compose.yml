@@ -9,7 +9,7 @@ services:
   # their normal network path, so Discord control traffic and SSH are isolated
   # from WARP. The alias lets the bot reach Lavalink in this shared namespace.
   warp:
-    image: caomingjun/warp@sha256:2891b92420a193a49c74cbd4387bee91f5c35fbc487fca8e8f739baed52c1d2b
+    image: caomingjun/warp@sha256:2b76b41a3d46775f6b641d1d7ed0f3e048b52052874b019b4b7cd94825805e6d
     container_name: vybertron-warp
     restart: unless-stopped
     logging: *bounded-logging
